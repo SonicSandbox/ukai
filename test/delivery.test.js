@@ -177,3 +177,17 @@ test('pairClaim: waiting / allowed (token) / denied / gone', async () => {
   await D.pairClaim('a/b', g);
   assert.strictEqual(g.calls[0][0], 'http://127.0.0.1:27631/v1/pair/a%2Fb');
 });
+
+test('pairClaim: a busy Surasura (5xx) is busy, so the wait goes on; not rejected', async () => {
+  assert.deepStrictEqual(await D.pairClaim('abc', fakeFetch(() => ({ status: 503, body: {} }))), { status: 'busy' });
+  assert.deepStrictEqual(await D.pairClaim('abc', fakeFetch(() => ({ status: 500, body: null }))), { status: 'busy' });
+});
+
+test('pairAsk: 503 closed (Surasura\'s window is not open) is its own answer; 409 and other 5xx stay busy', async () => {
+  const f = (status, body) => fakeFetch(() => ({ status, body }));
+  assert.deepStrictEqual(await D.pairAsk('1', f(503, { kind: 'closed' })), { status: 'closed' });
+  assert.strictEqual((await D.pairAsk('1', f(503, {}))).status, 'busy');
+  assert.strictEqual((await D.pairAsk('1', f(503, { kind: 'busy', why: 'w' }))).status, 'busy');
+  assert.strictEqual((await D.pairAsk('1', f(500, {}))).status, 'busy');
+  assert.strictEqual((await D.pairAsk('1', f(409, { why: 'w' }))).status, 'busy');
+});
