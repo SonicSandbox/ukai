@@ -207,7 +207,7 @@
       let r = null, err = null;
       try { r = await fetchFn(url, opts); } catch (e) { err = e; }
       if (r && r.status !== 503) return r;
-      console.log('[surasura] ' + url.split('/v1/')[1] + ' ->', r ? r.status + ' (busy)' : 'no answer: ' + err, i < WAITS.length ? '; trying again' : '; giving up');
+      globalThis.UKAI_DEBUG && console.log('[surasura] ' + url.split('/v1/')[1] + ' ->', r ? r.status + ' (busy)' : 'no answer: ' + err, i < WAITS.length ? '; trying again' : '; giving up');
       if (i >= WAITS.length) { if (r) return r; throw err; }
       await waitInterruptible(WAITS[i], sleep, shouldStop);
     }
@@ -225,19 +225,22 @@
       if (r.status === 404) return 'gone';
       if (r.status === 413) return 'toolarge';
       if (r.status === 401) await forgetToken(token);
-      console.log('[surasura] clip ' + n + ' of job ' + job + ': HTTP ' + r.status);
+      globalThis.UKAI_DEBUG && console.log('[surasura] clip ' + n + ' of job ' + job + ': HTTP ' + r.status);
       return 'abort';
     } catch (e) {
       return 'abort';
     }
   }
 
-  async function postDone(token, job, failed, fetchFn, sleep, shouldStop) {
+  // `rev`: the job's lines' revision as GET /v1/jobs listed it (echoed so a `done` for an older set of lines never
+  // closes lines Surasura added since; Surasura without it keeps the job open until every line has a clip or failed)
+  async function postDone(token, job, failed, fetchFn, sleep, shouldStop, rev) {
     try {
+      const body = Number.isInteger(rev) ? { failed, rev } : { failed };
       const r = await fetchRetry(fetchFn, BASE + '/v1/jobs/' + job + '/done', {
-        method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ failed }),
+        method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body),
       }, sleep, shouldStop);
-      if (r.status !== 200) console.log('[surasura] done of job ' + job + ': HTTP ' + r.status);
+      if (r.status !== 200) globalThis.UKAI_DEBUG && console.log('[surasura] done of job ' + job + ': HTTP ' + r.status);
       if (r.status === 401) await forgetToken(token);
       return r.status === 200;
     } catch (e) {
