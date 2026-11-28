@@ -9,4 +9,5 @@ el('forget').onclick = async () => {
   el('msg').textContent = 'Disconnected here. (Surasura keeps its side until you press Forget Ukai there.)';
   show();
 };
+chrome.storage.onChanged.addListener((ch) => { if ('token' in ch) show(); }); // paired, or a 401 removed it
 show();

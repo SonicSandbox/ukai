@@ -1,33 +1,43 @@
 // Popup: pairing with Surasura. One Allow in Surasura's window, nothing typed: Ukai asks, shows the 4-digit code
-// (only to match the one Surasura shows) and looks every second until the learner answers there.
-// The open question lives in session storage, so closing the popup and opening it again goes on with it.
+// (only to match the one Surasura shows) and the answer. The ask and the once-a-second wait run in the background
+// (src/background.js), so the popup may close meanwhile: this box only draws what storage holds, again on each change.
 function initPair() {
   const box = document.getElementById('pair');
-  const D = self.SurasuraDelivery;
   const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text || '' }, props || {});
-  let forced = false; // Surasura said no to the token it was given: pair again
-  let note = null;    // [text, class] about the last try, kept until the next one
-  let looping = false;
+  let note = null; // [text, class] about the last Connect press, kept until the next one
 
-  const getPending = async () => (await chrome.storage.session.get('pairing')).pairing || null;
-  const setPending = (p) => (p ? chrome.storage.session.set({ pairing: p }) : chrome.storage.session.remove('pairing'));
+  const askWords = (r) => ({
+    offline: ['Surasura is not running. Start it, then press Connect.', 'bad'],
+    busy: [r.why || 'Surasura is busy. Try again in a moment.', 'bad'],
+    closed: ['Open Surasura\'s window, then press Connect.', 'bad'],
+    unsupported: ['This Surasura cannot pair with Ukai yet. Update Surasura.', 'bad'],
+    rejected: ['Surasura did not accept it: ' + r.why, 'bad'],
+  }[r.status] || ['Could not ask Surasura: ' + (r.why || 'no answer'), 'bad']);
+  const claimWords = (r) => ({ // the background's answer, kept in pairResult
+    denied: ['You pressed Not now in Surasura.', 'bad'],
+    gone: ['The question ran out. Press Connect again.', 'bad'],
+    offline: ['Surasura stopped answering. Press Connect when it runs.', 'bad'],
+    rejected: ['Surasura did not accept it: ' + r.why, 'bad'],
+  }[r.status] || null);
 
   async function draw() {
-    const { token } = await chrome.storage.local.get('token');
-    const pending = await getPending();
-    if (token && !forced && !pending) { box.hidden = true; return; }
+    const { token, lostToken } = await chrome.storage.local.get(['token', 'lostToken']);
+    const { pending, pairResult } = await chrome.storage.session.get(['pending', 'pairResult']);
+    if (token && !pending) { box.hidden = true; return; }
     box.hidden = false;
     const parts = [el('h3', 'Connect to Surasura')];
     if (pending) {
       parts.push(el('p', 'In Surasura, press Allow. Surasura shows this code too:'));
       parts.push(el('p', pending.code, { className: 'code' }));
       const b = el('button', 'Cancel');
-      b.onclick = async () => { await setPending(null); note = null; draw(); };
+      b.onclick = () => { note = null; chrome.storage.session.remove('pending'); }; // the background stops asking
       parts.push(b);
     } else {
-      if (forced) parts.push(el('p', 'Surasura does not know this extension any more. Connect again.', { className: 'bad' }));
+      // only when a 401 removed a token Ukai had (lostToken): before any pairing it is the plain box
+      if (lostToken) parts.push(el('p', 'Surasura does not know this extension any more. Connect again.', { className: 'bad' }));
       else parts.push(el('p', 'Ukai asks Surasura once. You press Allow there; nothing is copied or typed.'));
-      if (note) parts.push(el('p', note[0], { className: note[1] }));
+      const n = note || (pairResult && claimWords(pairResult));
+      if (n) parts.push(el('p', n[0], { className: n[1] }));
       const b = el('button', 'Connect');
       b.onclick = () => { b.disabled = true; start(); };
       parts.push(b);
@@ -36,50 +46,16 @@ function initPair() {
   }
 
   async function start() {
-    const r = await D.pairAsk(chrome.runtime.getManifest().version, fetch);
-    if (r.status === 'asked') {
-      note = null;
-      await setPending({ pair: r.pair, code: r.code });
-      loop();
-    } else {
-      note = {
-        offline: ['Surasura is not running. Start it, then press Connect.', 'bad'],
-        busy: [r.why || 'Surasura is busy. Try again in a moment.', 'bad'],
-        unsupported: ['This Surasura cannot pair with Ukai yet. Update Surasura.', 'bad'],
-        rejected: ['Surasura did not accept it: ' + r.why, 'bad'],
-      }[r.status];
-    }
+    note = null;
+    await chrome.storage.session.remove('pairResult');
+    const r = await chrome.runtime.sendMessage({ type: 'pair' }).catch(() => null);
+    if (!r || r.status !== 'asked') note = askWords(r || {});
     draw();
   }
 
-  async function loop() {
-    if (looping) return;
-    looping = true;
-    try {
-      for (;;) {
-        const p = await getPending();
-        if (!p) return;
-        const r = await D.pairClaim(p.pair, fetch);
-        if (r.status === 'allowed') {
-          await chrome.storage.local.set({ token: r.token }); // first: it is handed over once
-          await setPending(null);
-          forced = false;
-          note = null;
-          box.hidden = true;
-          chrome.runtime.sendMessage({ type: 'status' }).catch(() => {}); // sends what was waiting
-          return;
-        }
-        if (r.status === 'denied') { await setPending(null); note = ['You pressed Not now in Surasura.', 'bad']; return draw(); }
-        if (r.status === 'gone') { await setPending(null); note = ['The question ran out. Press Connect again.', 'bad']; return draw(); }
-        if (r.status === 'offline') { await setPending(null); note = ['Surasura stopped answering. Press Connect when it runs.', 'bad']; return draw(); }
-        if (r.status === 'rejected') { await setPending(null); note = ['Surasura did not accept it: ' + r.why, 'bad']; return draw(); }
-        await new Promise((res) => setTimeout(res, 1000)); // waiting, or busy: look again
-      }
-    } finally {
-      looping = false;
-    }
-  }
-
-  draw().then(loop);
-  return { need() { if (!forced) { forced = true; draw(); } } };
+  chrome.storage.onChanged.addListener((ch) => {
+    if (['token', 'lostToken', 'pending', 'pairResult'].some((k) => k in ch)) draw();
+  });
+  draw();
+  return { need: draw }; // a 401 elsewhere in the popup: the token is gone already, the box shows Connect
 }
