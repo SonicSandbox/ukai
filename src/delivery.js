@@ -13,6 +13,61 @@
     }
   }
 
+  // A 401: Surasura no longer knows this token, so it is forgotten (the popup then shows Connect). Only if it is still
+  // the stored one: a request sent before a new pairing must not remove the new token. `lostToken` is written first,
+  // so the popup's redraw on the removal already says why. The offscreen document has no chrome.storage: it asks the
+  // background, which does the same.
+  async function forgetToken(token) {
+    const c = root.chrome;
+    if (!token || !c) return;
+    try {
+      if (!(c.storage && c.storage.local)) return void (await c.runtime.sendMessage({ type: 'forgetToken', token }));
+      if ((await c.storage.local.get('token')).token !== token) return;
+      await c.storage.local.set({ lostToken: true });
+      await c.storage.local.remove('token');
+    } catch (e) { /* best effort: the next 401 tries again */ }
+  }
+
+  // Pairing (Surasura's one-Allow flow): ask, show the code, then look every second until the learner answers there.
+  // -> {status: 'asked', pair, code} | offline | busy (another extension is being asked, or Surasura is busy) |
+  //    closed (Surasura's window is not open) | unsupported (this Surasura has no pairing) | rejected
+  async function pairAsk(version, fetchFn) {
+    let r;
+    try {
+      r = await fetchFn(BASE + '/v1/pair', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: version || '' }),
+      });
+    } catch (e) {
+      return { status: 'offline' };
+    }
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* ignore */ }
+    if (r.status === 200 && j && typeof j.pair === 'string' && j.code != null) return { status: 'asked', pair: j.pair, code: String(j.code) };
+    if (r.status === 404) return { status: 'unsupported' };
+    if (r.status === 503 && j && j.kind === 'closed') return { status: 'closed' };
+    if (r.status === 409 || r.status >= 500) return { status: 'busy', why: j && j.why };
+    return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
+  }
+
+  // -> {status: 'waiting' | 'denied' | 'gone' | 'offline' | 'busy' | 'rejected'} | {status: 'allowed', token}
+  // (the token comes once: the caller keeps it before anything else)
+  async function pairClaim(pair, fetchFn) {
+    let r;
+    try {
+      r = await fetchFn(BASE + '/v1/pair/' + encodeURIComponent(pair), { cache: 'no-store' });
+    } catch (e) {
+      return { status: 'offline' };
+    }
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* ignore */ }
+    if (r.status === 404) return { status: 'gone' };
+    if (r.status >= 500) return { status: 'busy' };
+    if (r.status !== 200 || !j) return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
+    if (j.state === 'allowed') return typeof j.token === 'string' && j.token ? { status: 'allowed', token: j.token } : { status: 'rejected', why: 'no token' };
+    if (j.state === 'denied') return { status: 'denied' };
+    return { status: 'waiting' };
+  }
+
   // -> {status: added|exists|offline|busy|badtoken|rejected, why?, item?}
   async function post(payload, token, fetchFn) {
     let r;
@@ -25,7 +80,7 @@
     } catch (e) {
       return { status: 'offline' };
     }
-    if (r.status === 401) return { status: 'badtoken' };
+    if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
     if (r.status === 503) return { status: 'busy' };
     let j = null;
     try { j = await r.json(); } catch (e) { /* ignore */ }
@@ -123,7 +178,7 @@
   async function getJobs(token, fetchFn) {
     try {
       const r = await fetchFn(BASE + '/v1/jobs', { headers: hdr(token), cache: 'no-store' });
-      if (r.status === 401) return { status: 'badtoken' };
+      if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
       if (r.status === 503) return { status: 'busy' };
       if (r.status === 404) return { status: 'unsupported' };
       const j = await r.json();
@@ -169,6 +224,7 @@
       if (r.status === 200) return 'ok';
       if (r.status === 404) return 'gone';
       if (r.status === 413) return 'toolarge';
+      if (r.status === 401) await forgetToken(token);
       globalThis.UKAI_DEBUG && console.log('[surasura] clip ' + n + ' of job ' + job + ': HTTP ' + r.status);
       return 'abort';
     } catch (e) {
@@ -185,6 +241,7 @@
         method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body),
       }, sleep, shouldStop);
       if (r.status !== 200) globalThis.UKAI_DEBUG && console.log('[surasura] done of job ' + job + ': HTTP ' + r.status);
+      if (r.status === 401) await forgetToken(token);
       return r.status === 200;
     } catch (e) {
       return false;
@@ -197,7 +254,7 @@
     try {
       r = await fetchFn(BASE + '/v1/youtube', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1, urls }) });
     } catch (e) { return { status: 'offline' }; }
-    if (r.status === 401) return { status: 'badtoken' };
+    if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
     if (r.status === 503) return { status: 'busy' };
     let j = null;
     try { j = await r.json(); } catch (e) { /* ignore */ }
@@ -206,7 +263,7 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, BASE, hello, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
+  const api = { WAITS, BASE, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

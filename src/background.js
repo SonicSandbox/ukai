@@ -68,12 +68,61 @@ async function quietUntilReady(tabId) {
   }
 }
 
-const OWN = new Set(['muteTab', 'openOwn', 'startSeasonOwn', 'tabAlive', 'ownReady', 'closeWindow', 'content', 'startSeason', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab']);
+// Pairing: the ask and the once-a-second wait live here, so the popup closing (it does when the learner clicks
+// Surasura's window to press Allow) stops nothing. The popup reads `pending` ({pair, code, until}) and `pairResult`
+// from session storage and redraws on chrome.storage.onChanged. The 'pair' alarm wakes the wait again if the service
+// worker was stopped meanwhile (Chrome stops an idle one after 30 s).
+const PAIR_MS = 10 * 60 * 1000; // Surasura keeps the question 10 min
+let pairing = false;
+
+async function pairStart() {
+  const r = await D.pairAsk(chrome.runtime.getManifest().version, deps.fetch);
+  if (r.status !== 'asked') return r;
+  await chrome.storage.session.remove('pairResult');
+  await chrome.storage.session.set({ pending: { pair: r.pair, code: r.code, until: Date.now() + PAIR_MS } });
+  chrome.alarms.create('pair', { periodInMinutes: 0.5 });
+  pairWait(); // not awaited
+  return r;
+}
+
+async function pairEnd(result) {
+  await chrome.storage.session.remove('pending');
+  if (result) await chrome.storage.session.set({ pairResult: result });
+  await chrome.alarms.clear('pair');
+}
+
+async function pairWait() {
+  if (pairing) return;
+  pairing = true;
+  try {
+    for (;;) {
+      const { pending } = await chrome.storage.session.get('pending');
+      if (!pending) return void (await chrome.alarms.clear('pair')); // cancelled in the popup
+      if (Date.now() > pending.until) return void (await pairEnd({ status: 'gone' }));
+      const r = await D.pairClaim(pending.pair, deps.fetch);
+      if (r.status === 'allowed') {
+        await chrome.storage.local.set({ token: r.token }); // first: it is handed over once
+        await chrome.storage.local.remove('lostToken');
+        await pairEnd(null);
+        D.flush(deps); // sends what was waiting
+        return;
+      }
+      if (r.status !== 'waiting' && r.status !== 'busy') return void (await pairEnd(r)); // denied, gone, offline, rejected
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+  } finally {
+    pairing = false;
+  }
+}
+
+const OWN = new Set(['pair', 'forgetToken', 'muteTab', 'openOwn', 'startSeasonOwn', 'tabAlive', 'ownReady', 'closeWindow', 'content', 'startSeason', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab']);
 
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
   if (!m || (m.to && m.to !== 'background') || !OWN.has(m.type)) return false; // not for us: let others answer
   (async () => {
     switch (m.type) {
+      case 'pair': return pairStart();
+      case 'forgetToken': await D.forgetToken(m.token); return { ok: true }; // a 401 in the offscreen document
       case 'send': {
         const r = await D.deliver(m.payload, deps);
         globalThis.UKAI_DEBUG && console.log('[surasura] send ->', r.status, r.queued ? '(queued)' : '', r.why || '');
@@ -157,6 +206,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
 
 chrome.alarms.create('flush', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'pair') pairWait();
   if (a.name === 'flush') D.flush(deps).then((r) => r.sent && globalThis.UKAI_DEBUG && console.log('[surasura] delivered queued subtitles:', r.sent));
 });
 chrome.runtime.onStartup.addListener(() => D.flush(deps));
