@@ -40,6 +40,7 @@ test('youtube links', () => {
 });
 
 test('postYoutube: ok, 409 words, 401', async () => {
+  D.keepPort(27631); // Surasura already found there (U-2)
   const f = (status, body) => async () => ({ status, json: async () => body });
   assert.deepStrictEqual(await D.postYoutube('t', ['u'], f(200, { ok: true, queued: 1 })), { status: 'ok', queued: 1 });
   assert.deepStrictEqual(await D.postYoutube('t', ['u'], f(409, { ok: false, why: 'downloader is off' })), { status: 'refused', why: 'downloader is off' });

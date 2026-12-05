@@ -89,7 +89,7 @@ popup then shows "N episodes wait: M lines". What you do:
   yours), plays a moment so the site saves it, and pauses, so *Continue watching* is not left at the last recorded line.
 - Ukai's own window is closed afterwards.
 - Only what plays in Ukai's own window is recorded; the stream itself is never downloaded or saved, and clips go only to
-  `127.0.0.1:27631`.
+  your Surasura on `127.0.0.1` (port 27631, or 27632–27635 when another program holds it).
 
 </details>
 
@@ -140,8 +140,8 @@ saved or sent. It only tells you whether mining can work on your machine. Start 
   own artwork link); nothing else is ever requested from Netflix/Disney+.
 - Never downloads, saves or decrypts the stream. Nothing to do with DRM. Audio/picture are recorded only in the mining
   batch above (your own tab, one short clip per line) and the hand-run probe.
-- Sends only to `http://127.0.0.1:27631` (your Surasura). Permissions: Netflix and Disney+ pages, YouTube pages (the tab's address
-  only), that loopback address, storage, alarms, `activeTab` and `tabCapture` (probe and mining) and `offscreen` (keeps
+- Sends only to your Surasura on `http://127.0.0.1`, port 27631 (or 27632–27635 when another program holds 27631).
+  Permissions: Netflix and Disney+ pages, YouTube pages (the tab's address only), those five loopback ports, storage, alarms, `activeTab` and `tabCapture` (probe and mining) and `offscreen` (keeps
   the recorder alive when the popup closes).
 
 ## ⚠️ Known limits
