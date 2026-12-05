@@ -106,7 +106,7 @@
         log('manifest timed-text tracks:', Array.from(new Set(Object.values(ev.data.map))).join(', '));
       }
     } catch (e) {
-      console.warn('[surasura] failed to handle subtitle message', e);
+      globalThis.UKAI_DEBUG && console.warn('[surasura] failed to handle subtitle message', e);
     }
   });
 
