@@ -15,7 +15,11 @@
     "*://*.netflix.com/*",
     "*://*.disneyplus.com/*",
     "*://*.youtube.com/*",
-    "http://127.0.0.1:27631/*"
+    "http://127.0.0.1:27631/*",
+    "http://127.0.0.1:27632/*",
+    "http://127.0.0.1:27633/*",
+    "http://127.0.0.1:27634/*",
+    "http://127.0.0.1:27635/*"
   ],
   "background": {
     "service_worker": "src/background.js"

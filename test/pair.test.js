@@ -127,7 +127,7 @@ test('(a) the card\'s 10 minutes run out: the wait stops by itself and says so',
 
 test('(a) Not now in Surasura: the background keeps the answer for the popup', async () => {
   const data = { local: {}, session: {} };
-  const bg = loadBackground(fakeStorage(data), (url) => (url.endsWith('/v1/pair') ? answer(200, { pair: 'p1', code: '7', wait_s: 600 }) : answer(200, { state: 'denied' })));
+  const bg = loadBackground(fakeStorage(data), (url) => (url.endsWith('/v1/hello') ? answer(200, { app: 'surasura' }) : url.endsWith('/v1/pair') ? answer(200, { pair: 'p1', code: '7', wait_s: 600 }) : answer(200, { state: 'denied' })));
   await bg.send({ type: 'pair' });
   await settle(() => data.session.pairResult);
   assert.strictEqual(data.session.pairResult.status, 'denied');
@@ -136,7 +136,8 @@ test('(a) Not now in Surasura: the background keeps the answer for the popup', a
 
 // ---- (b) a 401 forgets the token, wherever it is read ----
 const D = require('../src/delivery.js');
-const fake = (status) => async () => answer(status, {});
+// Surasura answers hello (U-2: nothing else goes to a port before hello) and `status` to everything else
+const fake = (status) => async (url) => (url.endsWith('/v1/hello') ? answer(200, { app: 'surasura' }) : answer(status, {}));
 
 function withChrome(t, chrome) {
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'chrome');

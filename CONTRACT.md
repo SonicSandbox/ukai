@@ -2,7 +2,9 @@
 
 Both sides build against this file. Change it only together (say so in your report).
 
-Surasura listens on loopback only: `http://127.0.0.1:27631`. Nothing else is ever contacted.
+Surasura listens on loopback only: `http://127.0.0.1:27631`, or the first of 27632–27635 that is free when another
+program holds 27631. The extension finds it with `GET /v1/hello` (tried on 27631 … 27635 in order; the first `200` with
+`"app": "surasura"` is kept) and sends everything else to that port only. Nothing else is ever contacted.
 
 ## GET /v1/hello
 → `200 {"app": "surasura", "version": "<x.y.z>", "contract": 1, "languages": ["ja", "zh"]}`

@@ -2,6 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const D = require('../src/delivery.js');
 
+// these tests talk to a Surasura already found on 27631 (U-2: a call goes only to a port hello has kept)
+test.beforeEach(() => D.keepPort(27631));
+
 test('postDone echoes the lines\' rev when the job had one, and sends none otherwise', async () => {
   const sent = [];
   const fetchFn = async (url, init) => { sent.push(JSON.parse(init.body)); return { status: 200 }; };
@@ -170,6 +173,7 @@ test('pairAsk: asked / offline / unsupported / busy', async () => {
   assert.strictEqual(ok.calls[0][0], 'http://127.0.0.1:27631/v1/pair');
   assert.deepStrictEqual(JSON.parse(ok.calls[0][1].body), { version: '0.2.0' });
   assert.strictEqual((await D.pairAsk('1', fakeFetch(() => new Error('x')))).status, 'offline');
+  await D.keepPort(27631); // the refused connection forgot the port; Surasura is back there
   assert.strictEqual((await D.pairAsk('1', fakeFetch(() => ({ status: 404, body: {} })))).status, 'unsupported');
   assert.strictEqual((await D.pairAsk('1', fakeFetch(() => ({ status: 409, body: { why: 'w' } })))).status, 'busy');
 });

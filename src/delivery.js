@@ -1,16 +1,49 @@
-// Talks to Surasura on 127.0.0.1:27631 (and nothing else) and keeps undelivered subtitles.
+// Talks to Surasura on 127.0.0.1, ports 27631-27635 (and nothing else), and keeps undelivered subtitles.
 (function (root) {
-  const BASE = 'http://127.0.0.1:27631';
+  // Surasura's door moves to the next port when another program holds 27631.
+  const PORTS = [27631, 27632, 27633, 27634, 27635];
+  const at = (port) => 'http://127.0.0.1:' + port;
 
+  // The port that answered hello, in chrome.storage.session (`port`). The offscreen document (and Node) has no
+  // chrome.storage: there it is kept in memory, for the document's life.
+  let memPort = null;
+  const session = () => { const c = root.chrome; return c && c.storage && c.storage.session; };
+  async function keptPort() {
+    const s = session();
+    if (!s) return memPort;
+    try { return (await s.get('port')).port || null; } catch (e) { return null; }
+  }
+  async function keepPort(port) {
+    memPort = port || null;
+    const s = session();
+    if (!s) return;
+    try { if (port) await s.set({ port }); else await s.remove('port'); } catch (e) { /* best effort: hello searches again */ }
+  }
+  // a connection error on `port`: forgotten (if it is still the kept one), so the next hello searches again
+  async function losePort(port) {
+    if ((await keptPort()) === port) await keepPort(null);
+  }
+
+  // Tries 27631, 27632, ... 27635 in order; the first 200 whose body says `app: "surasura"` is kept.
   async function hello(fetchFn) {
-    try {
-      const r = await fetchFn(BASE + '/v1/hello', { cache: 'no-store' });
-      if (!r.ok) return null;
-      const j = await r.json();
-      return j && j.app === 'surasura' ? j : null;
-    } catch (e) {
-      return null;
+    for (const port of PORTS) {
+      try {
+        const r = await fetchFn(at(port) + '/v1/hello', { cache: 'no-store' });
+        if (!r.ok) continue;
+        const j = await r.json();
+        if (j && j.app === 'surasura') { await keepPort(port); return j; }
+      } catch (e) { /* refused, or not JSON: the next port */ }
     }
+    await keepPort(null);
+    return null;
+  }
+
+  // -> {url, port}: the kept port, or the one hello finds; null when none answers. Nothing but hello is ever sent to a
+  // port that has not said it is Surasura (the token must not reach another program holding 27631).
+  async function door(fetchFn) {
+    let port = await keptPort();
+    if (!port && (await hello(fetchFn))) port = await keptPort();
+    return port ? { url: at(port), port } : null;
   }
 
   // A 401: Surasura no longer knows this token, so it is forgotten (the popup then shows Connect). Only if it is still
@@ -32,12 +65,15 @@
   // -> {status: 'asked', pair, code} | offline | busy (another extension is being asked, or Surasura is busy) |
   //    closed (Surasura's window is not open) | unsupported (this Surasura has no pairing) | rejected
   async function pairAsk(version, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
     let r;
     try {
-      r = await fetchFn(BASE + '/v1/pair', {
+      r = await fetchFn(d.url + '/v1/pair', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ version: version || '' }),
       });
     } catch (e) {
+      await losePort(d.port);
       return { status: 'offline' };
     }
     let j = null;
@@ -52,10 +88,13 @@
   // -> {status: 'waiting' | 'denied' | 'gone' | 'offline' | 'busy' | 'rejected'} | {status: 'allowed', token}
   // (the token comes once: the caller keeps it before anything else)
   async function pairClaim(pair, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
     let r;
     try {
-      r = await fetchFn(BASE + '/v1/pair/' + encodeURIComponent(pair), { cache: 'no-store' });
+      r = await fetchFn(d.url + '/v1/pair/' + encodeURIComponent(pair), { cache: 'no-store' });
     } catch (e) {
+      await losePort(d.port);
       return { status: 'offline' };
     }
     let j = null;
@@ -70,14 +109,17 @@
 
   // -> {status: added|exists|offline|busy|badtoken|rejected, why?, item?}
   async function post(payload, token, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
     let r;
     try {
-      r = await fetchFn(BASE + '/v1/online-subtitle', {
+      r = await fetchFn(d.url + '/v1/online-subtitle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Surasura-Token': token || '' },
         body: JSON.stringify(payload),
       });
     } catch (e) {
+      await losePort(d.port);
       return { status: 'offline' };
     }
     if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
@@ -176,8 +218,16 @@
 
   // -> {status: 'ok', jobs} | {status: 'offline'|'badtoken'|'busy'|'unsupported'}
   async function getJobs(token, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
+    let r;
     try {
-      const r = await fetchFn(BASE + '/v1/jobs', { headers: hdr(token), cache: 'no-store' });
+      r = await fetchFn(d.url + '/v1/jobs', { headers: hdr(token), cache: 'no-store' });
+    } catch (e) {
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
+    try {
       if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
       if (r.status === 503) return { status: 'busy' };
       if (r.status === 404) return { status: 'unsupported' };
@@ -202,13 +252,17 @@
     if (shouldStop && shouldStop()) throw new Error('stopped');
   }
 
-  async function fetchRetry(fetchFn, url, opts, sleep, shouldStop) {
+  // `path` on the kept port; no answer even at the end forgets the port (the next hello searches again)
+  async function fetchRetry(fetchFn, path, opts, sleep, shouldStop) {
+    const d = await door(fetchFn);
+    if (!d) throw new Error('Surasura is not answering');
+    const url = d.url + path;
     for (let i = 0; ; i++) {
       let r = null, err = null;
       try { r = await fetchFn(url, opts); } catch (e) { err = e; }
       if (r && r.status !== 503) return r;
       globalThis.UKAI_DEBUG && console.log('[surasura] ' + url.split('/v1/')[1] + ' ->', r ? r.status + ' (busy)' : 'no answer: ' + err, i < WAITS.length ? '; trying again' : '; giving up');
-      if (i >= WAITS.length) { if (r) return r; throw err; }
+      if (i >= WAITS.length) { if (r) return r; await losePort(d.port); throw err; }
       await waitInterruptible(WAITS[i], sleep, shouldStop);
     }
   }
@@ -216,7 +270,7 @@
   // -> 'ok' | 'gone' (404: skip) | 'toolarge' | 'abort' (Surasura still busy / not answering after retries, wrong token)
   async function postClip(token, job, n, blob, start, end, fetchFn, sleep, shouldStop) {
     try {
-      const r = await fetchRetry(fetchFn, BASE + '/v1/jobs/' + job + '/clips/' + n, {
+      const r = await fetchRetry(fetchFn, '/v1/jobs/' + job + '/clips/' + n, {
         method: 'POST',
         headers: hdr(token, { 'Content-Type': 'video/webm', 'X-Clip-Start': String(start), 'X-Clip-End': String(end) }),
         body: blob,
@@ -237,7 +291,7 @@
   async function postDone(token, job, failed, fetchFn, sleep, shouldStop, rev) {
     try {
       const body = Number.isInteger(rev) ? { failed, rev } : { failed };
-      const r = await fetchRetry(fetchFn, BASE + '/v1/jobs/' + job + '/done', {
+      const r = await fetchRetry(fetchFn, '/v1/jobs/' + job + '/done', {
         method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body),
       }, sleep, shouldStop);
       if (r.status !== 200) globalThis.UKAI_DEBUG && console.log('[surasura] done of job ' + job + ': HTTP ' + r.status);
@@ -250,10 +304,12 @@
 
   // -> {status:'ok', queued} | {status:'refused', why} (409) | badtoken | busy | offline | {status:'rejected', why}
   async function postYoutube(token, urls, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
     let r;
     try {
-      r = await fetchFn(BASE + '/v1/youtube', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1, urls }) });
-    } catch (e) { return { status: 'offline' }; }
+      r = await fetchFn(d.url + '/v1/youtube', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1, urls }) });
+    } catch (e) { await losePort(d.port); return { status: 'offline' }; }
     if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
     if (r.status === 503) return { status: 'busy' };
     let j = null;
@@ -263,7 +319,7 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, BASE, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
+  const api = { WAITS, PORTS, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);
