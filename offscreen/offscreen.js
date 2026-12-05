@@ -159,8 +159,19 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
     reply({ ok: true });
   } else if (m.type === 'start') {
     if (status.state === 'running') { reply({ ok: false, why: 'already running' }); return false; }
-    startBatch(m);
-    reply({ ok: true });
+    // a {to: 'offscreen'} message skips the background's own check: ask it before capturing anything
+    const was = status;
+    status = { state: 'running', message: 'Starting…' }; // no second start while the background answers
+    relay({ type: 'tabAlive', tabId: m.tabId }).then((a) => {
+      if (!a || a.alive === false) {
+        status = was;
+        reply({ ok: false, why: (a && a.why) || 'This is not a tab Ukai opened. Ukai records only in its own window.' });
+        return;
+      }
+      startBatch(m);
+      reply({ ok: true });
+    }, (e) => { status = was; reply({ ok: false, why: String((e && e.message) || e) }); });
+    return true; // async reply
   } else if (m.type === 'stop') {
     stopFlag = true;
     reply({ ok: true });

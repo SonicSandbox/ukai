@@ -115,7 +115,14 @@ async function pairWait() {
   }
 }
 
-const OWN = new Set(['pair', 'forgetToken', 'muteTab', 'openOwn', 'startSeasonOwn', 'tabAlive', 'ownReady', 'closeWindow', 'content', 'startSeason', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab']);
+const OWN = new Set(['pair', 'forgetToken', 'muteTab', 'openOwn', 'startSeasonOwn', 'tabAlive', 'ownReady', 'closeWindow', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab']);
+
+// Only a tab Ukai opened itself may be recorded, un-muted, muted, paged or navigated (never the learner's own).
+const NOT_OWN = { ok: false, why: 'This is not a tab Ukai opened. Ukai records only in its own window.' };
+async function isOwn(tabId) {
+  const { own } = await chrome.storage.session.get('own');
+  return !!own && Object.prototype.hasOwnProperty.call(own, tabId);
+}
 
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
   if (!m || (m.to && m.to !== 'background') || !OWN.has(m.type)) return false; // not for us: let others answer
@@ -133,20 +140,15 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         return Object.assign(await status(), { flushed: f.sent, running: !!(await D.hello(deps.fetch)) });
       }
       case 'startBatch': {
-        // only a tab Ukai opened itself may be recorded (never the learner's own)
-        const { own } = await chrome.storage.session.get('own');
-        if (!own || !Object.prototype.hasOwnProperty.call(own, m.tabId)) return { ok: false, why: 'This is not a tab Ukai opened. Ukai records only in its own window.' };
+        if (!(await isOwn(m.tabId))) return NOT_OWN;
         await ensureOffscreen();
         return chrome.runtime.sendMessage(Object.assign({}, m, { to: 'offscreen', type: 'start' }));
       }
       case 'content': { // offscreen -> content script in the tab
         try { return await chrome.tabs.sendMessage(m.tabId, m.msg); } catch (e) { return { error: String(e.message || e) }; }
       }
-      case 'startSeason': {
-        await ensureOffscreen();
-        return chrome.runtime.sendMessage(Object.assign({}, m, { to: 'offscreen', type: 'startSeason' }));
-      }
       case 'page': { // offscreen -> player in the tab
+        if (!(await isOwn(m.tabId))) return NOT_OWN;
         try {
           return await chrome.tabs.sendMessage(m.tabId, { type: 'player', op: m.op, args: m.args });
         } catch (e) {
@@ -156,6 +158,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
       case 'navigate': {
         // only to this extension's own site hosts (the address may come from Surasura or a page)
         if (!H.isSiteUrl(m.url, H.siteHosts(chrome.runtime.getManifest()))) return { error: 'not an allowed site address' };
+        if (!(await isOwn(m.tabId))) return NOT_OWN;
         await chrome.tabs.update(m.tabId, { url: m.url });
         await loadComplete(m.tabId, 60000);
         return { ok: true };
@@ -177,10 +180,12 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         await chrome.storage.session.remove('season'); // the plan is spent once the walk runs (the popup is gone by now)
         return { ok: true };
       }
-      case 'tabAlive': {
+      case 'tabAlive': { // also offscreen's question before it captures: a {to: 'offscreen'} start skips this file
+        if (!(await isOwn(m.tabId))) return Object.assign({ alive: false }, NOT_OWN);
         try { await chrome.tabs.get(m.tabId); return { alive: true }; } catch (e) { return { alive: false }; }
       }
       case 'ownReady': {
+        if (!(await isOwn(m.tabId))) return NOT_OWN;
         chrome.action.setBadgeText({ tabId: m.tabId, text: '' }).catch(() => {});
         await chrome.tabs.update(m.tabId, { muted: false }).catch(() => {});
         if (MINIMIZE) await chrome.windows.update(m.windowId, { state: 'minimized' }).catch(() => {});
@@ -188,6 +193,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         return { ok: true };
       }
       case 'muteTab': { // the capture is ending: the tab's sound would come back to the speakers
+        if (!(await isOwn(m.tabId))) return NOT_OWN;
         await chrome.tabs.update(m.tabId, { muted: !!m.on }).catch(() => {});
         return { ok: true };
       }
