@@ -1,6 +1,9 @@
 // PAGE world. Answers commands from the content script about the player: seek/play/pause/state.
 // Site files (sites/*_page.js) define window.__surasuraPlayer first; this fills in what they leave out.
 (() => {
+  // the console switch, inside this closure: a page can neither read nor set it. tools/pack.js writes false here in
+  // the store zip.
+  const DEBUG = true;
   const site = window.__surasuraPlayer || {};
   const video = () => {
     const vs = Array.from(document.querySelectorAll('video'));
@@ -32,7 +35,7 @@
     if (ev.source !== window || !d || d.source !== 'surasura-cmd') return;
     let result, error;
     try { result = await ops[d.op](d.args || {}); } catch (e) { error = String((e && e.message) || e); }
-    if (d.op !== 'state') globalThis.UKAI_DEBUG && console.log('[surasura] page command', d.op, JSON.stringify(d.args || {}), error ? 'FAILED: ' + error : 'ok');
+    if (d.op !== 'state') DEBUG && console.log('[surasura] page command', d.op, JSON.stringify(d.args || {}), error ? 'FAILED: ' + error : 'ok');
     window.postMessage({ source: 'surasura-reply', id: d.id, result: result === undefined ? null : result, error }, '*');
   });
 })();

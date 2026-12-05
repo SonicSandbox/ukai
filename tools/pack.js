@@ -10,6 +10,20 @@ const ROOT = path.join(__dirname, '..');
 const INCLUDE = ['manifest.json', 'LICENSE', 'icons', 'src', 'popup', 'options', 'offscreen', 'ui'];
 const SKIP = new Set(['popup/probe.js']);
 const MARKED = new Set(['popup/popup.html', 'popup/popup.js']);
+// the console switches: the store build logs nothing. The MAIN-world files keep theirs inside their closure.
+const SWITCHES = {
+  'src/debug.js': ['self.UKAI_DEBUG = true;', 'self.UKAI_DEBUG = false;'],
+  'src/bridge.js': ['const DEBUG = true;', 'const DEBUG = false;'],
+  'src/sites/netflix_page.js': ['const DEBUG = true;', 'const DEBUG = false;'],
+  'src/sites/disneyplus_page.js': ['const DEBUG = true;', 'const DEBUG = false;'],
+};
+
+// a switch line that is not there would ship the zip with debug on: no zip then
+function switchOff(f, text) {
+  const [on, off] = SWITCHES[f];
+  if (!text.includes(on)) throw new Error('pack: the debug switch line was not found in ' + f);
+  return text.replace(on, off);
+}
 
 // remove every block from a `probe:start` line to the next `probe:end` line (HTML, CSS or // comments)
 function stripProbe(text) {
@@ -39,8 +53,7 @@ function stage(root) {
     if (SKIP.has(f)) continue;
     let data = fs.readFileSync(path.join(root, f));
     if (MARKED.has(f)) data = Buffer.from(stripProbe(data.toString('utf8')), 'utf8');
-    // the store build logs nothing to the console: the switch in src/debug.js is off
-    if (f === 'src/debug.js') data = Buffer.from(data.toString('utf8').replace('self.UKAI_DEBUG = true;', 'self.UKAI_DEBUG = false;'), 'utf8');
+    if (SWITCHES[f]) data = Buffer.from(switchOff(f, data.toString('utf8')), 'utf8');
     out.set(f, data);
   }
   return out;

@@ -67,3 +67,55 @@ test('the store build has the console logs off; the source has them on', () => {
   assert.match(files.get('src/debug.js').toString('utf8'), /self\.UKAI_DEBUG = false;/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'debug.js'), 'utf8'), /self\.UKAI_DEBUG = true;/);
 });
+
+// ---- U-3: the switch stays out of the page's reach, and the store zip cannot ship with it on ----
+const fs = require('node:fs');
+const os = require('node:os');
+const mainWorld = (m) => [...new Set(m.content_scripts.filter((c) => c.world === 'MAIN').flatMap((c) => c.js))];
+
+test('the MAIN-world scripts do not load src/debug.js: a page could read or set window.UKAI_DEBUG', () => {
+  const m = JSON.parse(text('manifest.json'));
+  assert.ok(mainWorld(m).length >= 5);
+  assert.ok(!mainWorld(m).includes('src/debug.js'));
+});
+
+test('the zip\'s MAIN-world files have debug off, each with a switch of its own inside its closure', () => {
+  const m = JSON.parse(text('manifest.json'));
+  for (const f of mainWorld(m)) {
+    const src = fs.readFileSync(path.join(root, f), 'utf8');
+    const shipped = text(f);
+    assert.ok(!/UKAI_DEBUG/.test(src), f + ' reads the page-visible UKAI_DEBUG');
+    if (!/console\./.test(src)) continue; // logs nothing: needs no switch
+    assert.match(src, /^[ \t]+const DEBUG = true;/m, f + ' has no switch of its own (inside its closure)');
+    assert.match(shipped, /^[ \t]+const DEBUG = false;/m, f + ' ships with debug on');
+    assert.ok(!/const DEBUG = true;/.test(shipped), f + ' ships with debug on');
+  }
+});
+
+test('every console line that ships is behind the switch', () => {
+  for (const [n, d] of files) {
+    if (!/\.js$/.test(n)) continue;
+    for (const line of d.toString('utf8').split('\n')) {
+      if (/console\.\w+\(/.test(line)) assert.match(line, /DEBUG &&/, n + ': ' + line.trim());
+    }
+  }
+});
+
+function rootWith(rel, body) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ukai-pack-'));
+  fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  fs.writeFileSync(path.join(dir, rel), body);
+  return dir;
+}
+
+test('a debug.js without the switch line: the pack throws (and so writes no zip)', () => {
+  const dir = rootWith('src/debug.js', 'self.UKAI_DEBUG = 1;\n');
+  assert.throws(() => stage(dir), { message: 'pack: the debug switch line was not found in src/debug.js' });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a MAIN-world file without its switch line: the pack throws', () => {
+  const dir = rootWith('src/bridge.js', '(() => {\n  console.log(1);\n})();\n');
+  assert.throws(() => stage(dir), { message: 'pack: the debug switch line was not found in src/bridge.js' });
+  fs.rmSync(dir, { recursive: true, force: true });
+});

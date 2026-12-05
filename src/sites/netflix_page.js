@@ -1,6 +1,9 @@
 // Netflix, PAGE world: seek/play/pause through the player's own API (setting video.currentTime directly breaks it).
 // Based on public knowledge of the web player (netflix.appContext...videoPlayer); not verified on a live account.
 (() => {
+  // the console switch, inside this closure: a page can neither read nor set it. tools/pack.js writes false here in
+  // the store zip.
+  const DEBUG = true;
   function player() {
     const vp = window.netflix.appContext.state.playerApp.getAPI().videoPlayer;
     const ids = vp.getAllPlayerSessionIds();
@@ -29,5 +32,5 @@
       return document.querySelector('[data-uia="interrupt-autoplay-paused"]') ? 'are-you-still-watching' : null;
     },
   };
-  globalThis.UKAI_DEBUG && console.log('[surasura] netflix page player ready');
+  DEBUG && console.log('[surasura] netflix page player ready');
 })();

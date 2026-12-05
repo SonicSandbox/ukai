@@ -1,6 +1,9 @@
 // Disney+, PAGE world: the <video> element accepts currentTime / play / pause directly (public knowledge; not
 // verified on a live account). Anything Disney+ needs beyond that belongs here.
 (() => {
+  // the console switch, inside this closure: a page can neither read nor set it. tools/pack.js writes false here in
+  // the store zip.
+  const DEBUG = true;
   const video = () => {
     const vs = Array.from(document.querySelectorAll('video'));
     return vs.sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight)[0];
@@ -11,5 +14,5 @@
     pause() { const v = video(); if (v) v.pause(); },
     blocker() { return null; },
   };
-  globalThis.UKAI_DEBUG && console.log('[surasura] disneyplus page player ready');
+  DEBUG && console.log('[surasura] disneyplus page player ready');
 })();
