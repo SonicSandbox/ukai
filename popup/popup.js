@@ -149,6 +149,8 @@ async function initYoutube() {
       b.disabled = true;
       const { token } = await chrome.storage.local.get('token');
       const r = await D.postYoutube(token, urls, fetch);
+      // "any more" only for a token Surasura refused (a 401 writes lostToken first); before any pairing: not yet
+      const lost = r.status === 'badtoken' && !!(await chrome.storage.local.get('lostToken')).lostToken;
       const words = {
         ok: ['Sent to Surasura. It reads the ' + (urls[0].includes('/playlist') ? 'playlist' : 'video') +
           ' in the background; the videos arrive in New arrivals when it is done (a playlist can take a few minutes).', 'ok'],
@@ -156,7 +158,7 @@ async function initYoutube() {
         refused: ['Surasura says: ' + r.why, 'bad'],
         offline: ['Surasura is not running.', 'bad'],
         busy: ['Surasura is busy. Try again in a moment.', 'bad'],
-        badtoken: ["Surasura doesn't know this extension any more. Press Connect.", 'bad'],
+        badtoken: [lost ? "Surasura doesn't know this extension any more. Press Connect." : 'Not connected to Surasura yet. Press Connect.', 'bad'],
         rejected: ['Surasura did not accept it: ' + r.why, 'bad'],
       }[r.status];
       if (r.status === 'badtoken') self.ukaiPair.need();

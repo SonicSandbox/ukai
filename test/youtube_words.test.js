@@ -8,8 +8,9 @@ const path = require('node:path');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
-// popup/popup.js on a YouTube tab, with Surasura answering `answer` to POST /v1/youtube
-async function pressSend(url, answer) {
+// popup/popup.js on a YouTube tab, with Surasura answering `answer` to POST /v1/youtube; `stored`: chrome.storage.local
+// (`onPost` changes it as the real postYoutube does on a 401: the token removed, lostToken written)
+async function pressSend(url, answer, stored = { token: 'T' }, onPost = () => {}) {
   const els = {};
   const mk = (tag) => {
     const e = { tagName: tag, children: [], hidden: true, className: '', textContent: '', disabled: false };
@@ -23,14 +24,14 @@ async function pressSend(url, answer) {
     chrome: {
       runtime: { id: 'x', sendMessage: async () => null, openOptionsPage: () => {} },
       tabs: { query: async () => [{ id: 1, url }] },
-      storage: { local: { get: async () => ({ token: 'T' }) }, session: { get: async () => ({}), set: async () => {} } },
+      storage: { local: { get: async (k) => Object.fromEntries([].concat(k).filter((x) => x in stored).map((x) => [x, stored[x]])) }, session: { get: async () => ({}), set: async () => {} } },
     },
     initPair: () => ({ need: () => { needed++; } }),
   };
   ctx.self = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('src/youtube.js'), ctx, { filename: 'youtube.js' });
-  ctx.SurasuraDelivery = { postYoutube: async () => answer };
+  ctx.SurasuraDelivery = { postYoutube: async () => { onPost(stored); return answer; } };
   vm.runInContext(read('popup/popup.js'), ctx, { filename: 'popup.js' });
   await settle();
   const btn = els.yt.children.find((b) => b.tagName === 'button');
@@ -49,9 +50,24 @@ test('a second press while the first run goes on: Surasura\'s 409 is shown as it
   assert.strictEqual(msg.textContent, 'Surasura says: already reading these links');
 });
 
-test('badtoken: the words point at Connect, and the Connect box comes up', async () => {
-  const { msg, needed } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'badtoken' });
+const lose = (s) => { delete s.token; s.lostToken = true; }; // a 401 for the token Ukai had
+
+test('badtoken for a token Surasura no longer knows: "any more", and the Connect box comes up', async () => {
+  const { msg, needed } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'badtoken' }, { token: 'T' }, lose);
   assert.strictEqual(msg.textContent, 'Surasura doesn\'t know this extension any more. Press Connect.');
   assert.strictEqual(msg.className, 'bad');
   assert.strictEqual(needed, 1);
+});
+
+// Sonic on #22: "any more" only after a lost token; before any pairing, not connected yet
+test('badtoken before any pairing (no token, none lost): "Not connected to Surasura yet", and the Connect box comes up', async () => {
+  const { msg, needed } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'badtoken' }, {});
+  assert.strictEqual(msg.textContent, 'Not connected to Surasura yet. Press Connect.');
+  assert.strictEqual(msg.className, 'bad');
+  assert.strictEqual(needed, 1);
+});
+
+test('badtoken with a token lost earlier and no pairing since: still "any more"', async () => {
+  const { msg } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'badtoken' }, { lostToken: true });
+  assert.strictEqual(msg.textContent, 'Surasura doesn\'t know this extension any more. Press Connect.');
 });
