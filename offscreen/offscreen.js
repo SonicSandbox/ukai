@@ -163,7 +163,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
     const was = status;
     status = { state: 'running', message: 'Starting…' }; // no second start while the background answers
     relay({ type: 'tabAlive', tabId: m.tabId }).then((a) => {
-      if (!a || a.alive === false) {
+      if (!a || a.alive !== true) { // only a yes: an error reply (no `alive`) is no
         status = was;
         reply({ ok: false, why: (a && a.why) || 'This is not a tab Ukai opened. Ukai records only in its own window.' });
         return;

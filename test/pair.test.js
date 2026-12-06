@@ -57,7 +57,8 @@ function loadBackground(storage, door) {
   };
   const ctx = {
     chrome, console: { log() {} }, TextEncoder, encodeURIComponent, JSON, Promise, Date, Object, Array, Set, Map, String, Number, Error,
-    setTimeout: (f) => setImmediate(f), // the once-a-second wait, without the second
+    // the once-a-second wait, without the second; any other timer (hello's per-port limit) as it is
+    setTimeout: (f, ms) => (ms === 1000 ? setImmediate(f) : setTimeout(f, ms)), clearTimeout,
     fetch: async (url, opts) => { calls.push(url); return door(url, opts); },
   };
   ctx.self = ctx;

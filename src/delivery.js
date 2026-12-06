@@ -24,15 +24,29 @@
     if ((await keptPort()) === port) await keepPort(null);
   }
 
-  // Tries 27631, 27632, ... 27635 in order; the first 200 whose body says `app: "surasura"` is kept.
-  async function hello(fetchFn) {
-    for (const port of PORTS) {
+  // A port that takes the connection but never answers (another program holding it) is given up after this long.
+  const HELLO_MS = 1500;
+  // `fetchFn(url)` given up after `ms`: the request aborted, and a rejection either way (a fetch that ignores the signal)
+  function within(fetchFn, url, ms) {
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    let timer = null;
+    const late = new Promise((_, no) => { timer = setTimeout(() => { if (ctl) ctl.abort(); no(new Error('no answer')); }, ms); });
+    return Promise.race([fetchFn(url, ctl ? { cache: 'no-store', signal: ctl.signal } : { cache: 'no-store' }), late])
+      .finally(() => clearTimeout(timer));
+  }
+
+  // Tries the kept port first, then 27631, 27632, ... 27635 in order, each for at most `ms`; the first 200 whose body
+  // says `app: "surasura"` is kept.
+  async function hello(fetchFn, ms = HELLO_MS) {
+    const kept = await keptPort();
+    const order = PORTS.includes(kept) ? [kept].concat(PORTS.filter((p) => p !== kept)) : PORTS;
+    for (const port of order) {
       try {
-        const r = await fetchFn(at(port) + '/v1/hello', { cache: 'no-store' });
+        const r = await within(fetchFn, at(port) + '/v1/hello', ms);
         if (!r.ok) continue;
-        const j = await r.json();
+        const j = await within(() => r.json(), '', ms);
         if (j && j.app === 'surasura') { await keepPort(port); return j; }
-      } catch (e) { /* refused, or not JSON: the next port */ }
+      } catch (e) { /* refused, no answer in time, or not JSON: the next port */ }
     }
     await keepPort(null);
     return null;
@@ -319,7 +333,7 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
+  const api = { WAITS, PORTS, HELLO_MS, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);
