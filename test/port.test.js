@@ -115,3 +115,56 @@ test('the manifest may reach the five ports, each named (no wildcard port)', () 
   assert.deepStrictEqual(loop, ['http://127.0.0.1:27631/*', 'http://127.0.0.1:27632/*', 'http://127.0.0.1:27633/*',
     'http://127.0.0.1:27634/*', 'http://127.0.0.1:27635/*']);
 });
+
+// Sonic's review of #19: hello asks the kept port first, gives each port about 1.5 s, and the two ways a port is lost
+test('hello asks the kept port first, then the others in order', async () => {
+  const data = freshChrome();
+  data.port = 27634;
+  const f = fakeNet({ 27631: surasura, 27634: surasura });
+  await D.hello(f);
+  assert.strictEqual(data.port, 27634);
+  assert.deepStrictEqual(f.calls.map(portOf), [27634]);
+  delete data.port;
+  data.port = 27633; // kept, but Surasura moved back to 27631
+  const g = fakeNet({ 27631: surasura });
+  await D.hello(g);
+  assert.strictEqual(data.port, 27631);
+  assert.deepStrictEqual(g.calls.map(portOf), [27633, 27631]);
+});
+
+test('a port that never answers is given up after the wait, and the next one is asked', { timeout: 5000 }, async () => {
+  const data = freshChrome();
+  const signals = [];
+  const hang = (url, opts) => { signals.push(opts && opts.signal); return new Promise(() => {}); };
+  const f = fakeNet({ 27631: hang, 27632: surasura });
+  assert.strictEqual((await D.hello(f, 30)).app, 'surasura');
+  assert.strictEqual(data.port, 27632);
+  assert.ok(signals[0] && signals[0].aborted, 'the hung request was not aborted');
+});
+
+test('each port gets about 1.5 s by default', () => {
+  assert.ok(D.HELLO_MS >= 1000 && D.HELLO_MS <= 2000, String(D.HELLO_MS));
+});
+
+test('all five refused clears an old kept port, each port asked once', async () => {
+  const data = freshChrome();
+  data.port = 27632;
+  const f = fakeNet({});
+  assert.strictEqual(await D.hello(f), null);
+  assert.strictEqual(data.port, undefined);
+  assert.deepStrictEqual(f.calls.map(portOf).sort(), [27631, 27632, 27633, 27634, 27635]);
+});
+
+test('fetchRetry giving up forgets the kept port (a clip that never gets an answer)', async () => {
+  const data = freshChrome();
+  const up = { 27633: surasura };
+  const f = fakeNet(up);
+  await D.hello(f);
+  assert.strictEqual(data.port, 27633);
+  delete up[27633]; // Surasura went away mid-episode
+  const slept = [];
+  const r = await D.postClip('t', 1, 1, 'clip', 0, 1, f, async (ms) => { slept.push(ms); });
+  assert.strictEqual(r, 'abort');
+  assert.strictEqual(data.port, undefined);
+  assert.ok(slept.length > 0, 'it gave up without trying again');
+});

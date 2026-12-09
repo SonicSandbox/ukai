@@ -126,3 +126,29 @@ test('offscreen start for Ukai\'s own tab: it asks, then captures', async () => 
   await settle();
   assert.strictEqual(o.captured.length, 1);
 });
+
+// Sonic's review of #21: the background's `content` case has the same own check; offscreen starts only on alive: true
+test('content for a tab Ukai did not open: refused, and nothing is sent to it', async () => {
+  const bg = loadBackground();
+  const r = await bg.send({ type: 'content', tabId: 7, msg: { type: 'cues' } });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.why, NOT_OWN);
+  assert.deepStrictEqual(bg.did, [], 'content reached a tab: ' + JSON.stringify(bg.did));
+});
+
+test('content for Ukai\'s own tab still reaches it', async () => {
+  const bg = loadBackground();
+  assert.deepStrictEqual((await bg.send({ type: 'content', tabId: 5, msg: { type: 'cues' } })).result, { ok: true });
+  assert.ok(bg.did.some((d) => d[0] === 'tabs.sendMessage' && d[1] === 5));
+});
+
+for (const [name, reply] of [['an error reply', { error: 'Could not establish connection' }], ['an empty reply', {}], ['no reply', undefined]]) {
+  test(`offscreen start on ${name} (no alive: true): refused before any capture`, async () => {
+    const o = loadOffscreen(() => reply);
+    const r = await o.send({ to: 'offscreen', type: 'start', tabId: 5, windowId: 9, streamId: 's', jobs: [] });
+    await settle();
+    assert.strictEqual(r.ok, false);
+    assert.deepStrictEqual(o.captured, [], 'it captured without the background saying the tab is Ukai\'s');
+    assert.deepStrictEqual(await o.send({ to: 'offscreen', type: 'status' }), { state: 'idle' });
+  });
+}

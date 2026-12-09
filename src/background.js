@@ -145,6 +145,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         return chrome.runtime.sendMessage(Object.assign({}, m, { to: 'offscreen', type: 'start' }));
       }
       case 'content': { // offscreen -> content script in the tab
+        if (!(await isOwn(m.tabId))) return NOT_OWN;
         try { return await chrome.tabs.sendMessage(m.tabId, m.msg); } catch (e) { return { error: String(e.message || e) }; }
       }
       case 'page': { // offscreen -> player in the tab
