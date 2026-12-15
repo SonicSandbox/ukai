@@ -557,6 +557,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       }
       case 'ytLeft': {
         if (!fromYoutube(sender)) return { ok: false };
+        await Y.left(ytEnv, m.video);
         ytSweepSoon();
         return { ok: true };
       }
@@ -639,8 +640,8 @@ const ytEnv = {
   },
   add: (token, url) => D.postYoutube(token, [url], deps.fetch, true),
   report: (token, body) => D.postWatched(token, body, deps.fetch),
-  showing: async () => {
-    const tabs = await chrome.tabs.query({ url: ['*://*.youtube.com/*'] }).catch(() => []);
+  showing: async () => { // (a query that fails throws: no report goes on a guess)
+    const tabs = await chrome.tabs.query({ url: ['*://*.youtube.com/*'] });
     return new Set(tabs.map((t) => S.videoOf(t.url || '')).filter((v) => v && v.site === 'youtube').map((v) => v.id));
   },
   locked: (fn) => {

@@ -191,11 +191,12 @@ test('the seconds he watches while the add is still being asked count too', asyn
   assert.strictEqual(e.local.ytAuto[V].seconds, 5);
 });
 
-test('the one report goes when no tab shows the video any more; taken -> forgotten', async () => {
+test('the one report goes once he left it (its page said so) and no tab shows it; taken -> forgotten', async () => {
   const e = env({ showing: [V] });
   await Y.opened(e, V, 'ja');
   await Y.played(e, V, 45, false);
-  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] }, 'still on it in a tab');
+  await Y.left(e, V);
+  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] }, 'another tab still shows it');
   e.shown.delete(V);
   assert.deepStrictEqual(await Y.sweep(e), { sent: [V], kept: [] });
   assert.deepStrictEqual(e.did.reports, [{ schema: 1, video: V, seconds: 45, ended: false }]);
@@ -204,29 +205,69 @@ test('the one report goes when no tab shows the video any more; taken -> forgott
   assert.strictEqual(e.did.reports.length, 1);
 });
 
-test('Surasura busy (the transcript still coming) or not answering: the report waits for the next look, a day at most', async () => {
+test('YouTube\'s miniplayer: no tab\'s address shows the video, but its page still speaks: never reported meanwhile', async () => {
+  const e = env();
+  await Y.opened(e, V, 'ja');
+  await Y.played(e, V, 30, false); // he browses Home; the video plays on in the corner
+  e.tick(Y.QUIET_MS - 1000);
+  await Y.played(e, V, 5, false);
+  e.tick(Y.QUIET_MS - 1000);
+  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] });
+  assert.strictEqual(e.did.reports.length, 0);
+});
+
+test('a tab closed unheard (no word from its page): reported once its page has been quiet a while', async () => {
+  const e = env();
+  await Y.opened(e, V, 'ja');
+  await Y.played(e, V, 50, false);
+  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] }, 'it spoke a moment ago');
+  e.tick(Y.QUIET_MS + 1);
+  assert.deepStrictEqual(await Y.sweep(e), { sent: [V], kept: [] });
+  assert.strictEqual(e.did.reports[0].seconds, 50);
+});
+
+test('back to it after a leave: the leave is taken back, the watch counts on', async () => {
+  const e = env();
+  await Y.opened(e, V, 'ja');
+  await Y.played(e, V, 20, false);
+  await Y.left(e, V);
+  await Y.played(e, V, 5, false); // the back button, before any sweep
+  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] });
+  assert.strictEqual(e.local.ytAuto[V].seconds, 25);
+});
+
+test('Surasura busy (the transcript still coming) or not answering: sent again after a while, never on each look, a day at most', async () => {
   let answer = { status: 'busy' };
   const e = env({ report: () => answer });
   await Y.opened(e, V, 'ja');
   await Y.played(e, V, 30, true);
+  await Y.left(e, V);
   assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [V] });
+  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] }, 'a tab\'s move a second later: not sent again');
+  e.tick(Y.RETRY_MS);
   answer = { status: 'offline' };
   assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [V] });
+  e.tick(Y.RETRY_MS);
   answer = { status: 'ok', removed: false };
   assert.deepStrictEqual(await Y.sweep(e), { sent: [V], kept: [] });
   assert.deepStrictEqual(e.did.reports.map((r) => r.ended), [true, true, true]);
-  // never taken: given up after a day, nothing sent
+  // never taken: given up a day after he last watched, nothing more sent
   const late = env({ report: () => ({ status: 'busy' }) });
   await Y.opened(late, V, 'ja');
-  late.tick(Y.KEEP_MS + 1);
-  assert.deepStrictEqual(await Y.sweep(late), { sent: [], kept: [] });
+  await Y.played(late, V, 10, false);
+  late.tick(Y.KEEP_MS - 1000);
+  await Y.played(late, V, 1, false); // still open in a tab: watched today
+  late.tick(2000);
+  assert.ok(late.local.ytAuto[V] && (await Y.sweep(late), late.local.ytAuto[V]), 'counted from his last watch, not the add');
+  late.tick(Y.KEEP_MS);
+  await Y.sweep(late);
   assert.deepStrictEqual(late.local.ytAuto, {});
-  assert.strictEqual(late.did.reports.length, 0);
 });
 
 test('a report Surasura can\'t take (an older Surasura, a bad body) is forgotten, never sent again and again', async () => {
   const e = env({ report: () => ({ status: 'rejected', why: 'HTTP 404' }) });
   await Y.opened(e, V, 'ja');
+  await Y.left(e, V);
   assert.deepStrictEqual(await Y.sweep(e), { sent: [V], kept: [] });
   assert.deepStrictEqual(e.local.ytAuto, {});
 });
@@ -234,16 +275,27 @@ test('a report Surasura can\'t take (an older Surasura, a bad body) is forgotten
 test('the pairing lost: the report waits (a new Connect sends it)', async () => {
   const e = env();
   await Y.opened(e, V, 'ja');
+  await Y.left(e, V);
   e.token = async () => null;
   assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [V] });
   assert.strictEqual(e.did.reports.length, 0);
+});
+
+test('a tab query that fails reports nothing (never a report on a guess)', async () => {
+  const e = env();
+  await Y.opened(e, V, 'ja');
+  await Y.left(e, V);
+  e.showing = async () => { throw new Error('Tabs cannot be queried right now (user may be dragging a tab).'); };
+  await assert.rejects(Y.sweep(e), /dragging/);
+  assert.strictEqual(e.did.reports.length, 0);
+  assert.ok(e.local.ytAuto[V]);
 });
 
 test('nothing followed: no tab is looked at; an add still being asked is never reported; one that never answered is let go', async () => {
   const e = env();
   await Y.sweep(e);
   assert.strictEqual(e.did.looked, 0);
-  e.local.ytAuto = { [V]: { at: e.now(), seconds: 3, ended: false, state: 'adding' } };
+  e.local.ytAuto = { [V]: { at: e.now(), seconds: 3, ended: false, state: 'adding', left: true } };
   assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] });
   e.tick(Y.ADDING_MS + 1);
   await Y.sweep(e);
@@ -255,6 +307,7 @@ test('two sweeps at once (a closed tab and the minute\'s look) send one report',
   const gate = new Promise((r) => { release = r; });
   const e = env({ report: () => gate.then(() => ({ status: 'ok' })) });
   await Y.opened(e, V, 'ja');
+  await Y.left(e, V);
   const a = Y.sweep(e);
   await settle();
   const b = Y.sweep(e);
@@ -276,12 +329,14 @@ test('at most KEPT videos are followed: the oldest go first', async () => {
 });
 
 // ---- the content scripts on a fake watch page ----
-function page(href, { player = null, initial = null } = {}) {
+// `answer(m)`: the background's answer to a message (default: it follows every video)
+function page(href, { player = null, initial = null, answer = (m) => (m.type === 'ytOpened' ? { ok: true, did: 'added' } : { ok: true }) } = {}) {
   const posted = [], sent = [], listeners = {}, docListeners = {};
   let interval = null;
   const timers = [];
   const video = { paused: true, ended: false };
   const moviePlayer = { className: '', getPlayerResponse: () => (typeof player === 'function' ? player() : player) };
+  const app = { mini: false };
   const location = { href, origin: 'https://www.youtube.com' };
   const win = {
     postMessage: (data, origin) => { posted.push(JSON.parse(JSON.stringify({ data, origin }))); (listeners.message || []).forEach((f) => f({ source: win, data })); },
@@ -291,6 +346,7 @@ function page(href, { player = null, initial = null } = {}) {
     getElementById: (id) => (id === 'movie_player' ? moviePlayer : null),
     querySelector: (q) => {
       if (q === '#movie_player.ad-showing') return moviePlayer.className.includes('ad-showing') ? moviePlayer : null;
+      if (q === 'ytd-app[miniplayer-is-active]') return app.mini ? {} : null;
       if (q.startsWith('#movie_player video')) return video;
       return null;
     },
@@ -303,14 +359,14 @@ function page(href, { player = null, initial = null } = {}) {
     setTimeout: (f, ms) => { timers.push(f); return timers.length; }, clearTimeout: () => {},
     setInterval: (f) => { interval = f; return 1; },
     ytInitialPlayerResponse: initial,
-    chrome: { runtime: { sendMessage: (m) => { sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve({}); } } },
+    chrome: { runtime: { sendMessage: (m) => { sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(answer(m)); } } },
   };
   ctx.self = ctx;
   win.self = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('src/yt_auto.js'), ctx, { filename: 'yt_auto.js' });
   return {
-    ctx, posted, sent, video, moviePlayer, location, timers,
+    ctx, posted, sent, video, moviePlayer, location, timers, app,
     run: (f) => vm.runInContext(read(f), ctx, { filename: f }),
     fire: (n, ev) => (docListeners[n] || []).forEach((f) => f(ev || {})),
     winFire: (n, ev) => (listeners[n] || []).forEach((f) => f(ev || {})),
@@ -319,11 +375,13 @@ function page(href, { player = null, initial = null } = {}) {
     message: (data, source) => (listeners.message || []).forEach((f) => f({ source: source || win, data })),
   };
 }
+const played = (p) => p.sent.filter((m) => m.type === 'ytPlayed').map((m) => m.seconds);
 
 test('the page script: the player\'s own data for this video, told once; the last video\'s data waited out', async () => {
   let pr = response({ id: 'zzzzzzzzzzz', title: '前の動画' }); // the player still holds the last video's data
   const p = page(W, { player: () => pr });
   p.run('src/sites/youtube_page.js');
+  assert.strictEqual(p.ctx.UkaiYtAuto, undefined, 'Ukai\'s functions are not left on YouTube\'s page');
   p.fire('yt-navigate-finish');
   assert.deepStrictEqual(p.posted, [], 'not this video\'s data yet');
   pr = YUKKURI;
@@ -353,13 +411,14 @@ test('the page script: the first page\'s own data before the player has it; a pa
   assert.deepStrictEqual(broken.posted, []);
 });
 
-test('the watch script: the page\'s word for this video only, from the page itself; its seconds without ads; the end; leaving', () => {
+test('the watch script: the page\'s word for this video only, from the page itself; its seconds without ads; the end; leaving', async () => {
   const p = page(W);
   p.run('src/yt_watch.js');
   p.message({ ukai: 'yt-page', video: 'rilgdFUWzt8', audio: 'ja' }); // another video's (a late word): ignored
   p.message({ ukai: 'yt-page', video: V, audio: 'ja' }, {}); // not from the page's own window: ignored
   p.message({ ukai: 'yt-page', video: V, audio: '<b>' });
-  assert.deepStrictEqual(p.sent, [{ type: 'ytOpened', video: V, audio: null }]);
+  await settle();
+  assert.deepStrictEqual(p.sent[0], { type: 'ytOpened', video: V, audio: null });
   p.sent.length = 0;
   p.video.paused = false;
   for (let i = 0; i < 6; i++) p.second(); // 5 seconds played, handed over at the fifth
@@ -370,18 +429,70 @@ test('the watch script: the page\'s word for this video only, from the page itse
   p.second();
   p.video.paused = true;
   p.second(); // the pause hands over what is owed
-  assert.deepStrictEqual(p.sent.map((m) => m.seconds), [5, 1]);
+  // 5 s before the ad (4 at the five-second hand-over, 1 when the ad stopped the clock), 1 after it: never the ad's 4
+  assert.deepStrictEqual(played(p), [4, 1, 1]);
   p.video.ended = true;
   p.fire('ended', { target: p.video });
   assert.deepStrictEqual(p.sent.at(-1), { type: 'ytPlayed', video: V, seconds: 0, ended: true });
   p.sent.length = 0;
   p.goTo('https://www.youtube.com/watch?v=rilgdFUWzt8'); // autoplay's next video in the same page
-  p.video.ended = false;
-  p.second();
+  p.second(); // (the player still says "ended" from the last one a moment)
   assert.deepStrictEqual(p.sent, [{ type: 'ytPlayed', video: V, seconds: 0, ended: true }, { type: 'ytLeft', video: V }]);
+  p.message({ ukai: 'yt-page', video: 'rilgdFUWzt8', audio: 'ja' });
+  await settle();
   p.sent.length = 0;
+  p.video.ended = false;
+  p.video.paused = true;
+  p.second();
   p.winFire('pagehide');
-  assert.deepStrictEqual(p.sent, [{ type: 'ytLeft', video: 'rilgdFUWzt8' }]);
+  assert.deepStrictEqual(p.sent, [{ type: 'ytLeft', video: 'rilgdFUWzt8' }], 'never "ended" from the video before it');
+});
+
+test('the watch script: the seconds played before the background answers are handed over with its answer', async () => {
+  let answered;
+  const gate = new Promise((r) => { answered = r; });
+  const p = page(W, { answer: (m) => (m.type === 'ytOpened' ? gate : { ok: true }) });
+  p.run('src/yt_watch.js');
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  p.video.paused = false;
+  for (let i = 0; i < 9; i++) p.second();
+  assert.deepStrictEqual(played(p), [], 'nothing handed over before the answer');
+  answered({ ok: true, did: 'added' });
+  await settle();
+  assert.deepStrictEqual(played(p), [8]);
+});
+
+test('the watch script: a video the background doesn\'t follow (option off, not Japanese) is never reported or woken for', async () => {
+  const p = page(W, { answer: (m) => (m.type === 'ytOpened' ? { ok: true, did: 'off' } : { ok: true }) });
+  p.run('src/yt_watch.js');
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  await settle();
+  p.video.paused = false;
+  for (let i = 0; i < 40; i++) p.second();
+  p.winFire('pagehide');
+  assert.deepStrictEqual(p.sent.map((m) => m.type), ['ytOpened']);
+});
+
+test('the watch script: YouTube\'s miniplayer keeps the video on while he browses; a word every 20 s while paused; closing it leaves', async () => {
+  const p = page(W);
+  p.run('src/yt_watch.js');
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  await settle();
+  p.video.paused = false;
+  p.second();
+  p.app.mini = true;
+  p.goTo('https://www.youtube.com/'); // Home, the video plays on in the corner
+  for (let i = 0; i < 10; i++) p.second();
+  p.video.paused = true;
+  p.second(); // the pause hands over what is owed
+  assert.ok(!p.sent.some((m) => m.type === 'ytLeft'));
+  assert.strictEqual(played(p).reduce((a, b) => a + b, 0), 10, 'its seconds count on');
+  p.sent.length = 0;
+  for (let i = 0; i < 25; i++) p.second();
+  assert.deepStrictEqual(played(p), [0], 'paused: a word 20 s on, the page still shows it');
+  p.app.mini = false; // he closed the miniplayer
+  p.second();
+  assert.deepStrictEqual(p.sent.at(-1), { type: 'ytLeft', video: V });
 });
 
 test('the watch script never throws when the extension was reloaded under it', () => {
@@ -473,6 +584,9 @@ function background({ local = { token: 'T', youtubeAdd: true }, tabs = [{ id: 7,
   add = () => [200, { ok: true, queued: 1 }], watched = () => [200, { ok: true, removed: true, why: null }], contract = 5 } = {}) {
   const on = {}, asked = [];
   const timers = [];
+  const clock = { t: Date.now() };
+  class FakeDate extends Date {}
+  FakeDate.now = () => clock.t;
   const chrome = {
     storage: { local: store(local), session: store({}), onChanged: event(on, 'storage') },
     runtime: { getManifest: () => ({ version: '0.2.0', host_permissions: [], content_scripts: [] }), onMessage: event(on, 'message'),
@@ -491,7 +605,7 @@ function background({ local = { token: 'T', youtubeAdd: true }, tabs = [{ id: 7,
     const [status, body] = p.startsWith('/v1/stats/') ? [200, stats] : p === '/v1/youtube' ? add() : p === '/v1/youtube/watched' ? watched() : [404, {}];
     return { ok: status === 200, status, json: async () => body };
   };
-  const ctx = { chrome, console: { log() {} }, TextEncoder, URL, encodeURIComponent, JSON, Promise, Date, Object, Array, Set, Map, String, Number, Error, Math,
+  const ctx = { chrome, console: { log() {} }, TextEncoder, URL, encodeURIComponent, JSON, Promise, Date: FakeDate, Object, Array, Set, Map, String, Number, Error, Math,
     setTimeout: (f, ms) => { if (ms === 1500) { timers.push(f); return timers.length; } return setTimeout(f, ms); }, clearTimeout, fetch: door, AbortController };
   ctx.self = ctx;
   ctx.importScripts = (...names) => names.forEach((n) => vm.runInContext(read('src/' + n), ctx, { filename: n }));
@@ -500,7 +614,7 @@ function background({ local = { token: 'T', youtubeAdd: true }, tabs = [{ id: 7,
   const send = (m, sender) => new Promise((resolve) => { if (!on.message(m, sender || {}, (r) => resolve(JSON.parse(JSON.stringify(r))))) resolve(undefined); });
   const fromTab = (id, url) => ({ tab: { id, url }, url, frameId: 0 });
   const later = async () => { await settle(); while (timers.length) timers.shift()(); await settle(); };
-  return { chrome, on, asked, send, fromTab, later, tabs };
+  return { chrome, on, asked, send, fromTab, later, tabs, advance: (ms) => { clock.t += ms; } };
 }
 
 test('background: a Japanese video opened in a YouTube tab is added as Ukai\'s own; a page elsewhere is never heard', async () => {
@@ -537,6 +651,7 @@ test('background: the tab closed -> one report with the seconds he played, a mom
   await bg.send({ type: 'ytPlayed', video: V, seconds: 2.5, ended: false }, bg.fromTab(7, W));
   await bg.later();
   assert.ok(!bg.asked.some((a) => a.p === '/v1/youtube/watched'), 'still open in a tab');
+  await bg.send({ type: 'ytLeft', video: V }, bg.fromTab(7, W)); // the page's pagehide
   bg.tabs.length = 0;
   bg.on.tabRemoved(7);
   await bg.later();
@@ -552,7 +667,11 @@ test('background: Surasura busy at the leave -> the minute\'s look sends it', as
   await bg.send({ type: 'ytLeft', video: V }, bg.fromTab(7, W));
   await bg.later();
   assert.ok(bg.chrome.storage.local.o.ytAuto[V], 'kept');
+  bg.on.updated(9, { url: 'https://www.youtube.com/results?search_query=料理' }); // his browsing: never a retry each move
+  await bg.later();
+  assert.strictEqual(bg.asked.filter((a) => a.p === '/v1/youtube/watched').length, 1);
   busy = false;
+  bg.advance(Y.RETRY_MS);
   bg.on.alarm({ name: 'flush' });
   await settle();
   await settle();

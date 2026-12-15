@@ -383,8 +383,13 @@
     const body = auto ? { schema: 1, urls, auto: true } : { schema: 1, urls };
     let r;
     try {
-      r = await fetchFn(d.url + '/v1/youtube', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
-    } catch (e) { await losePort(d.port); return { status: 'offline' }; }
+      const go = fetchFn(d.url + '/v1/youtube', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+      r = await (auto ? bounded(go, JOBS_MS, 'late') : go); // (nobody waits on an automatic add: never held for good)
+    } catch (e) {
+      if (e && e.message === 'late') return { status: 'busy' };
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
     if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
     if (r.status === 503) return { status: 'busy' };
     let j = null;

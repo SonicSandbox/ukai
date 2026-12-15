@@ -8,7 +8,8 @@
 //
 // env = {
 //   now() -> ms,
-//   get(key), set(key, value)     // local storage: 'ytAuto' {video: {at, seconds, ended, state}}, 'ytSkip' {video: until}
+//   get(key), set(key, value)     // local storage: 'ytAuto' {video: {at, seconds, ended, state, seenAt, left, triedAt}},
+//                                 // 'ytSkip' {video: until}
 //   on() -> bool                  // the option as it holds (Ukai's box, or Surasura's say: hello's youtube_add)
 //   token() -> string|null
 //   library(video) -> {contract, language, in} | null   // Surasura's hello (its contract) and the episode line's
@@ -24,7 +25,9 @@
   const SEND_MS = 5000; // the content script hands its seconds over this often while playing
   const MAX_DELTA = 60; // seconds: one hand-over counts at most this much
   const SKIP_MS = 24 * 60 * MIN; // a video Surasura said no to (removed by him, refused) is not asked again for a day
-  const KEEP_MS = 24 * 60 * MIN; // a report Surasura never took is given up after a day
+  const KEEP_MS = 24 * 60 * MIN; // a report Surasura never took is given up a day after he last watched
+  const QUIET_MS = 45 * 1000; // no word from its page this long and no tab on it: he left (a tab closed unheard)
+  const RETRY_MS = 50 * 1000; // a report Surasura was busy for (or not running) is sent again after this long
   const ADDING_MS = 10 * MIN; // an add that never answered (the worker stopped mid-ask) is forgotten after this long
   const KEPT = 200; // videos followed at most (the oldest go first)
   const ID = /^[\w-]{11}$/;
@@ -153,6 +156,8 @@
   }
 
   // The content script's seconds for `video` (and whether it played to its end): counted only for a video Ukai added.
+  // Each word from its page (also 0 s: the page still shows it, paused or in YouTube's miniplayer) keeps it from being
+  // reported (`seenAt`), and takes back a leave (`left`: he came back to it).
   async function played(env, video, seconds, ended) {
     if (!okVideo(video) || typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return false;
     return env.locked(async () => {
@@ -162,16 +167,32 @@
       all[video] = Object.assign({}, e, {
         seconds: Math.round((e.seconds + Math.min(seconds, MAX_DELTA)) * 10) / 10,
         ended: e.ended || ended === true,
+        seenAt: env.now(),
+        left: false,
       });
       await env.set('ytAuto', all);
       return true;
     });
   }
 
-  // Each video Ukai added that no tab shows now: its one report. Surasura took it -> forgotten (opened again later, it is
-  // in Surasura, or in its Removed: never added twice); not answering, busy
-  // (its transcript still coming) or the pairing lost -> kept for the next look, a day at most; a report it can't take
-  // (an older Surasura, a bad body) -> forgotten. `sending`: the videos being reported now (one report at a time).
+  // its page says he left it (another video, a page with no video and no miniplayer, the page closed)
+  async function left(env, video) {
+    if (!okVideo(video)) return false;
+    return env.locked(async () => {
+      const all = (await env.get('ytAuto')) || {};
+      if (!all[video]) return false;
+      all[video] = Object.assign({}, all[video], { left: true });
+      await env.set('ytAuto', all);
+      return true;
+    });
+  }
+
+  // Each video Ukai added that he left: its one report. Left = no tab's address shows it, and its page said so (`left`)
+  // or has said nothing for QUIET_MS (a tab closed unheard; a page still showing it, paused or in the miniplayer, speaks
+  // every few seconds). Surasura took it -> forgotten (opened again later, it is in Surasura, or in its Removed: never
+  // added twice); not answering, busy (its transcript still coming) or the pairing lost -> kept, sent again after
+  // RETRY_MS (never on each tab's move), a day at most; a report it can't take (an older Surasura, a bad body) ->
+  // forgotten. A tab query that fails reports nothing. `sending`: the videos being reported now (one report at a time).
   // -> {sent: [video], kept: [video]}
   const sending = new Set();
   async function sweep(env) {
@@ -180,11 +201,15 @@
       const all = (await env.get('ytAuto')) || {};
       let changed = false;
       for (const v of Object.keys(all)) {
-        if (now - all[v].at > KEEP_MS) { delete all[v]; changed = true; }
+        if (now - (all[v].seenAt || all[v].at) > KEEP_MS) { delete all[v]; changed = true; }
       }
       const kept = trim(all, now);
       if (changed || Object.keys(kept).length !== Object.keys(all).length) await env.set('ytAuto', kept);
-      return Object.keys(kept).filter((v) => kept[v].state === 'added' && !sending.has(v)).map((v) => [v, kept[v]]);
+      return Object.keys(kept).filter((v) => {
+        const e = kept[v];
+        return e.state === 'added' && !sending.has(v) && (e.left || now - (e.seenAt || e.at) > QUIET_MS) &&
+          !(e.triedAt && now - e.triedAt < RETRY_MS);
+      }).map((v) => [v, kept[v]]);
     });
     const out = { sent: [], kept: [] };
     if (!added.length) return out; // (nothing followed: no tab is looked at)
@@ -200,12 +225,13 @@
         if (!e) continue;
         const r = token ? await env.report(token, { schema: 1, video: v, seconds: e.seconds, ended: !!e.ended }) : { status: 'badtoken' };
         const drop = r.status === 'ok' || r.status === 'rejected';
-        if (drop) {
-          await env.locked(async () => {
-            const all = (await env.get('ytAuto')) || {};
-            if (all[v]) { delete all[v]; await env.set('ytAuto', all); }
-          });
-        }
+        await env.locked(async () => {
+          const all = (await env.get('ytAuto')) || {};
+          if (!all[v]) return;
+          if (drop) delete all[v];
+          else all[v] = Object.assign({}, all[v], { triedAt: env.now() });
+          await env.set('ytAuto', all);
+        });
         (drop ? out.sent : out.kept).push(v);
       }
     } finally {
@@ -214,7 +240,8 @@
     return out;
   }
 
-  const api = { summary, audioOf, clock, opened, played, sweep, watchUrl, STEP_MS, SEND_MS, MAX_DELTA, SKIP_MS, KEEP_MS, ADDING_MS, KEPT };
+  const api = { summary, audioOf, clock, opened, played, left, sweep, watchUrl, STEP_MS, SEND_MS, MAX_DELTA, SKIP_MS, KEEP_MS,
+    QUIET_MS, RETRY_MS, ADDING_MS, KEPT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.UkaiYtAuto = api;
+  else root.UkaiYtAuto = Object.freeze(api); // (on YouTube's own page too: never changed from there)
 })(typeof self !== 'undefined' ? self : globalThis);

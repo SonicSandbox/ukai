@@ -3,7 +3,10 @@
 // window message. YouTube swaps videos without a new page: read again at each of its own navigations and player
 // updates, until the player's data is this video's.
 (function () {
-  const Y = self.UkaiYtAuto;
+  // Ukai's two functions, taken before any of YouTube's own scripts run (document_start), and the name gone from the
+  // page: the page never sees or changes them
+  const { summary, audioOf } = self.UkaiYtAuto;
+  try { delete self.UkaiYtAuto; } catch (e) { /* kept: frozen, and only read here */ }
   const idOf = () => {
     try {
       const u = new URL(location.href);
@@ -18,12 +21,12 @@
     let s = null;
     try {
       const p = document.getElementById('movie_player');
-      if (p && typeof p.getPlayerResponse === 'function') s = Y.summary(p.getPlayerResponse(), id);
-      if (!s) s = Y.summary(self.ytInitialPlayerResponse, id); // the first page's data, before the player has its own
+      if (p && typeof p.getPlayerResponse === 'function') s = summary(p.getPlayerResponse(), id);
+      if (!s) s = summary(self.ytInitialPlayerResponse, id); // the first page's data, before the player has its own
     } catch (e) { s = null; }
     if (!s) return false;
     told = id;
-    window.postMessage({ ukai: 'yt-page', video: id, audio: Y.audioOf(s) }, location.origin);
+    window.postMessage({ ukai: 'yt-page', video: id, audio: audioOf(s) }, location.origin);
     return true;
   }
 
