@@ -76,7 +76,7 @@ popup then shows "🎬 N episodes · M lines" (the ? beside it says how it works
 **Record by itself** *(an option in Ukai's settings ⚙, off by default; Surasura's Settings can turn it on or off
 for Ukai, and then the box shows "set in Surasura")*: when episodes wait, Ukai opens its small window
 by itself on the first one, without taking the focus, and its page says what to do: **click the Ukai icon in that
-window's toolbar once** (or click into that window, then Alt+Shift+S). That one click records every waiting episode, then the window closes. It never opens
+window's toolbar once** (Alt+Shift+S works too once you click into that window). That one click records every waiting episode, then the window closes. It never opens
 while one of your tabs holds a Netflix or Disney+ player; if you start a video while its window waits, the window closes,
 and a run that has started stops (its lines stay waiting). Close the window to skip: Ukai asks again after 30 minutes,
 then 2 hours, then every 8 hours, until a run records everything. A window nobody clicks closes after 10 minutes.
@@ -89,12 +89,13 @@ then 2 hours, then every 8 hours, until a run records everything. A window nobod
   clip with the real first-frame time.
 - **Play** is tried three times, each bounded: the player's play; then its play again (or, playing but not moving, a
   fresh seek); last, the video element's own play, whose refusal is named in the failure.
-- **A line that fails** (seek or play timeout, "still watching" screen, stalled) gets one more try at the end of the
-  episode, then is listed in `done`. 3 failures in a row open the episode again (twice at most); a player that still
-  won't play leaves the episode's lines **waiting** (no `done`: Surasura keeps them for the next run) and Ukai goes on
-  with the next episode. If Surasura stops answering, the batch stops.
+- **A line the player failed** (seek or play timeout, "still watching" screen, stalled) gets one more try at the end
+  of the episode, then is listed in `done`. 3 such failures in a row open the episode again (twice at most); a player
+  that still won't play, or an episode that won't open, leaves its lines **waiting** (no `done`: Surasura keeps them
+  for the next run, and makes cards from its clips once a later run finishes it) and Ukai goes on with the next
+  episode. If Surasura stops answering, the batch stops.
 - **A clip that is exact silence or a black picture** (typical when hardware acceleration is on) is not sent: the line
-  is reported as failed, with that advice.
+  is reported as failed, with that advice; 3 in a row skip the rest of that episode with the same words.
 - **The page:** from before the seek until the clip is done, everything on the page except the video is made invisible
   (one attribute-based rule, black background, scrollbars hidden too; no class names guessed) and restored afterwards,
   also on failure or Stop.

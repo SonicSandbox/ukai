@@ -116,13 +116,14 @@ test('the last run goes by itself after 5 minutes, and with nothing waiting the 
 
 test('a run that left lines waiting says how many, and why, behind its ?', async () => {
   const off = { state: 'finished', at: Date.now(), result: { status: 'done', results: [
-    { job: 14, status: 'stuck', recorded: 2, failed: [{ n: 0, why: 'play did not start' }], left: 408 },
-    { job: 15, status: 'done', recorded: 3, failed: [] }] } };
+    { job: 14, status: 'stuck', recorded: 2, failed: [{ n: 0, why: 'play did not start' }], left: 408, why: 'the player would not play' },
+    { job: 15, status: 'done', recorded: 3, failed: [{ n: 4, why: 'seek failed' }] }] } };
   const b = await openBox({ tab: his, off, jobs: [] });
   const span = b.box.children[0].children[0];
-  assert.strictEqual(words(span), '✓ 5 clips · 1 failed · 408 wait');
-  assert.match(hintOf(span), /408 lines still wait: the player wouldn't play/);
-  assert.ok(!/1 × play did not start/.test(hintOf(span)), 'a stuck job\'s lines are not reported failed');
+  // the stuck episode's failed line is among its 408 waiting ones, never counted twice; not a ✓ while lines wait
+  assert.strictEqual(words(span), '⚠ 5 clips · 1 failed · 408 wait');
+  assert.match(hintOf(span), /^1 × seek failed\n408 lines still wait \(the player would not play\)\. Record now tries again; clips already sent become cards once the episode is finished\.$/);
+  assert.ok(!/play did not start/.test(hintOf(span)), 'a stuck job\'s lines are not reported failed');
 });
 
 test('while it records: one line with the counts, Stop, and the window warning behind the ?', async () => {

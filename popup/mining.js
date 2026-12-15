@@ -212,17 +212,22 @@ async function initMining(tab, st) {
     }
     const res = r.results || [];
     const done = res.reduce((n, x) => n + x.recorded, 0);
-    const failed = res.reduce((n, x) => n + x.failed.length, 0);
+    // a stuck episode's lines all still wait (`left`): none of them is a failure
+    const kept = res.filter((x) => x.status !== 'stuck');
+    const failed = kept.reduce((n, x) => n + x.failed.length, 0);
     const left = res.reduce((n, x) => n + (x.status === 'stuck' ? x.left || 0 : 0), 0);
     // why, by reason (the same words go to Surasura in `done`)
     const why = {};
-    for (const x of res) if (x.status !== 'stuck') for (const f of x.failed) why[f.why] = (why[f.why] || 0) + 1;
+    for (const x of kept) for (const f of x.failed) why[f.why] = (why[f.why] || 0) + 1;
     const reasons = Object.entries(why).map(([w, n]) => `${n} × ${w}`);
-    if (left) reasons.push(`${plural(left, 'line')} still wait: the player wouldn't play. Record now tries again.`);
+    for (const x of res.filter((y) => y.status === 'stuck')) {
+      reasons.push(`${plural(x.left || 0, 'line')} still wait (${x.why || 'the player would not play'}). Record now tries again; ` +
+        'clips already sent become cards once the episode is finished.');
+    }
     const base = `${plural(done, 'clip')}` + (failed ? ` · ${failed} failed` : '') + (left ? ` · ${left} wait` : '');
     const go = 'Lines not done still wait: press Record now to go on.';
     const w = (head, extra, cls) => ({ text: head + base, hint: [extra].concat(reasons).filter(Boolean).join('\n'), cls });
-    if (r.status === 'done') return w('✓ ', '', failed || left ? 'bad' : 'ok');
+    if (r.status === 'done') return w(left ? '⚠ ' : '✓ ', '', failed || left ? 'bad' : 'ok');
     if (r.status === 'stopped') return w('■ Stopped · ', go, 'bad');
     if (r.status === 'aborted') return w('⚠ Surasura stopped answering · ', 'It was busy or closed after several tries. What it got is kept. ' + go, 'bad');
     if (r.status === 'needs-click') return w('⚠ Press Record now to go on · ', r.message, 'bad');

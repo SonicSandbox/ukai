@@ -24,6 +24,7 @@ async function showAuto() {
   if (fromSurasura) {
     const tag = Object.assign(document.createElement('span'), { className: 'tag', textContent: 'set in Surasura' });
     tag.dataset.hint = 'Change it in Surasura: Settings, the Ukai row.';
+    tag.tabIndex = 0; // its line reachable by keyboard too
     parts.push(tag);
   }
   el('autoLabel').replaceChildren(...parts);

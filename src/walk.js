@@ -11,8 +11,11 @@
 // }
 (function (root) {
   const MAX_CLIP = 40 * 1024 * 1024;
-  const GIVE_UP_AFTER = 3; // consecutive failed lines in one job: the episode is opened again
-  const REOPENS = 2; // ... at most this often per job; then its lines are left waiting (never reported failed)
+  const GIVE_UP_AFTER = 3; // consecutive failed lines in one job, by kind:
+  // the player's moods (TRANSIENT): the episode is opened again, at most REOPENS times; then its lines are left waiting
+  // (never reported failed). The rest (a black picture, silence: a browser setting): the rest of the episode is
+  // reported failed with that advice, as each line would record the same.
+  const REOPENS = 2;
   const STOP = { stop: true };
   const ABORT = { abort: true };
   const END = { ended: true }; // Ukai's window / its capture is gone: stop, post nothing, the lines stay waiting
@@ -45,15 +48,17 @@
       if (i === 1) {
         const x = await P.state().catch(() => null);
         if (x && x.ok && !x.paused) {
-          await P.seek(target);
+          await P.seek(target).catch(() => {});
           const s = await waitFor(env, async () => landed(await P.state(), target), 5000);
           if (s) base = s.t;
         }
       }
+      // a refusal (Disney+'s play is the element's own: NotAllowedError) or a page that did not answer is a try, named
+      const refuse = (e) => { refused = ' (' + String((e && e.message) || e) + ')'; };
       if (i === 2 && P.playVideo) {
         const r = await P.playVideo().catch((e) => ({ error: String((e && e.message) || e) }));
         if (r && r.error) refused = ' (' + r.error + ')';
-      } else await P.play();
+      } else await P.play().catch(refuse);
       const s = await waitFor(env, async () => {
         const x = await P.state();
         return x.ok && !x.paused && !x.seeking && x.readyState >= 3 && x.t >= base + 0.15 && x;
@@ -129,30 +134,38 @@
     }
   }
 
-  // -> {status: 'done'|'stopped'|'aborted'|'ended'|'stuck', recorded, failed:[{n,why}], left?}
-  // A failed line never ends the job early: 3 in a row open the episode again (twice at most), and the lines that
-  // failed for the player's moods get one more try at the end. A player that still won't play leaves the job 'stuck':
-  // no done is posted, so its lines (`left`) stay waiting at Surasura for the next run, never reported failed.
+  // -> {status: 'done'|'stopped'|'aborted'|'ended'|'stuck', recorded, failed:[{n,why}], left?, why?}
+  // A failed line never ends the job early: 3 in a row of the player's moods open the episode again (twice at most),
+  // and those lines get one more try at the end. A player that still won't play leaves the job 'stuck': no done is
+  // posted, so its lines (`left`) stay waiting at Surasura for the next run, never reported failed (its clips become
+  // cards once a later run finishes the episode: Surasura makes cards on `done`).
   async function walkJob(job, env, prog) {
     let failed = [];
-    let recorded = 0, streak = 0, reopens = 0;
+    let recorded = 0, streak = 0, hard = 0, hardWhy = '', reopens = 0;
     const lines = job.lines;
     const progress = (i, again) => env.onProgress(Object.assign({}, prog, { line: i + 1, lines: lines.length, recorded, failed: failed.length }, again ? { again: true } : {}));
     try {
       for (let i = 0; i < lines.length; i++) {
         if (env.shouldStop()) throw STOP;
         if (!env.streamAlive()) throw END; // window closed / capture ended: do not report the rest as failed
+        if (hard >= GIVE_UP_AFTER) {
+          failed.push({ n: lines[i].n, why: 'skipped: ' + hardWhy });
+          continue;
+        }
         if (streak >= GIVE_UP_AFTER) {
           const o = reopens < REOPENS ? await openJob(job, env, true) : { ok: false };
           if (o.fatal) throw END;
-          if (!o.ok) return { status: 'stuck', recorded, failed, left: lines.length - i + failed.length };
+          if (!o.ok) return { status: 'stuck', recorded, failed, left: lines.length - i + failed.length, why: 'the player would not play' };
           reopens++;
           streak = 0;
         }
         progress(i);
         const r = await tryLine(job, lines[i], env);
-        if (r.ok) { if (!r.gone) recorded++; streak = 0; }
-        else { failed.push({ n: lines[i].n, why: r.why }); streak++; }
+        if (r.ok) { if (!r.gone) recorded++; streak = 0; hard = 0; }
+        else {
+          failed.push({ n: lines[i].n, why: r.why });
+          if (TRANSIENT.test(r.why)) { streak++; hard = 0; } else { hard++; hardWhy = r.why; streak = 0; }
+        }
       }
       // one more try for the lines the player's moods failed (bounded: one pass)
       const again = failed.filter((f) => TRANSIENT.test(f.why));
@@ -237,9 +250,9 @@
       try { o = await openJob(job, env); } catch (e) { if (e === STOP) return { status: 'stopped', results }; throw e; }
       if (!o.ok) {
         if (o.fatal) return { status: 'needs-click', results, message: `${o.why}. Press Record now again to go on with "${job.title}".` };
-        const failed = job.lines.map((l) => ({ n: l.n, why: o.why }));
-        if (!(await env.api.postDone(job, failed))) return { status: env.shouldStop() ? 'stopped' : 'aborted', results };
-        results.push({ job: job.job, status: 'done', recorded: 0, failed });
+        // the episode would not open (a profile or "still watching" screen, a slow player): its lines stay waiting for
+        // the next run, never reported failed; the next episode may open
+        results.push({ job: job.job, status: 'stuck', recorded: 0, failed: [], left: job.lines.length, why: o.why });
         continue;
       }
       const r = await walkJob(job, env, prog);

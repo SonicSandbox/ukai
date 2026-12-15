@@ -5,7 +5,7 @@
 (function (root) {
   const doc = root.document;
   if (!doc) return;
-  let bubble = null, owner = null, timer = null, lastHide = 0;
+  let bubble = null, owner = null, timer = null, lastHide = 0, byClick = false;
 
   function show(el) {
     clearTimeout(timer);
@@ -16,6 +16,7 @@
       doc.body.appendChild(bubble);
     }
     owner = el;
+    byClick = false;
     bubble.textContent = el.dataset.hint;
     bubble.hidden = false;
     bubble.style.left = '0px';
@@ -36,6 +37,7 @@
 
   doc.addEventListener('mouseover', (e) => {
     const el = target(e);
+    if (!el && owner && !owner.isConnected) hide(); // its ? was redrawn away under the mouse
     if (!el || el === owner) return;
     clearTimeout(timer);
     timer = setTimeout(() => show(el), Date.now() - lastHide < 500 ? 60 : 380);
@@ -50,7 +52,9 @@
     const el = target(e);
     if (el && el.classList.contains('q')) {
       e.preventDefault(); // a ? inside a <label> never ticks its box
-      if (owner === el) hide(); else show(el);
+      // a press shows it (also when the hover already did); a second press hides it
+      if (owner === el && byClick) hide();
+      else { show(el); byClick = true; }
     }
     else hide();
   });
@@ -59,7 +63,8 @@
     const el = target(e);
     if (el && el.classList.contains('q') && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
-      if (owner === el) hide(); else show(el);
+      if (owner === el && byClick) hide();
+      else { show(el); byClick = true; }
     }
   });
   root.addEventListener('scroll', hide, true);

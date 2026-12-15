@@ -307,3 +307,44 @@ test('a Stop during the LAST done is a Stop, not an abort (the clips stay, the l
   assert.strictEqual(w.clips.length, 1, 'the line was recorded first');
   assert.strictEqual(r.status, 'stopped');
 });
+
+test('a black picture on every line (hardware acceleration): 3 tries, then the rest is reported with that advice; done is posted', async () => {
+  const w = world({ black: true });
+  let tries = 0;
+  const hide = w.env.player.hideUi;
+  w.env.player.hideUi = async () => { tries++; return hide(); };
+  const lines = Array.from({ length: 8 }, (_, i) => [i, 10 + i * 10, 12 + i * 10]);
+  const r = await W.runBatch([job(1, lines)], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.strictEqual(r.results[0].status, 'done', 'never stuck: a browser setting, not the player');
+  assert.strictEqual(tries, 3);
+  const f = w.done[0].failed;
+  assert.strictEqual(f.length, 8);
+  assert.match(f[0].why, /^recorded a black picture - turn off hardware/);
+  assert.strictEqual(f[7].why, 'skipped: ' + f[0].why);
+});
+
+test('a refused site play (Disney+\'s play is the element\'s own) is a try that is named, and the next try still comes', async () => {
+  const w = world();
+  let calls = 0;
+  w.env.player.play = async () => { calls++; if (calls === 1) throw new Error('NotAllowedError'); w.playing = true; };
+  await W.runBatch([job(1, [[0, 100, 103]])], w.env);
+  assert.strictEqual(w.clips.length, 1);
+  const w2 = world({ playIgnored: 99, elementRefuses: true });
+  w2.env.player.play = async () => { throw new Error('NotAllowedError'); };
+  delete w2.env.player.playVideo;
+  await W.runBatch([job(1, [[0, 100, 103]])], w2.env);
+  assert.match(w2.done[0].failed[0].why, /^play did not start \(NotAllowedError\)/);
+});
+
+test('an episode that won\'t open: its lines stay waiting (no done, none failed) and the next episode is recorded', async () => {
+  const w = world();
+  w.env.navigate = async (u) => { w.url = u.includes('V2') ? u : 'https://x/profiles'; w.t = 0; }; // a profile screen for V1
+  const jobs = [job(1, [[0, 10, 12], [1, 20, 22]]), job(2, [[0, 10, 12]], { video_id: 'V2', url: 'https://x/watch/V2' })];
+  w.url = 'https://x/browse';
+  const r = await W.runBatch(jobs, w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(r.results[0])), { job: 1, status: 'stuck', recorded: 0, failed: [], left: 2, why: 'the player did not start (profile, sign-in or "still watching" screen?)' });
+  assert.deepStrictEqual(w.done.map((d) => d.job), [2]);
+  assert.ok(w.clock < 60000, 'bounded: ' + w.clock);
+});
