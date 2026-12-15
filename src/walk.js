@@ -12,7 +12,8 @@
 //              opened(job)? (its count goes)}
 //   (postClip / postDone -> 'abort' / false while env.shouldStop() count as a Stop)
 //   navigate(url), settled(ok)? (an episode's opening is over), streamAlive() -> bool, sleep(ms), now() -> ms,
-//   shouldStop() -> bool, stopWhy()? -> the words a Stop gives the lines it leaves ('stopped' when none), onProgress(p),
+//   shouldStop() -> bool, stopWhy()? -> (a promise of) the words a Stop gives the lines it leaves ('stopped' when none),
+//   onProgress(p),
 //   log(ev, data)?  (the run log: each line's start, stop and reason)
 // }
 (function (root) {
@@ -35,8 +36,10 @@
   const MOVES = 5;
   const MOVED = 'the site moved on to another video';
   const say = (env, ev, data) => { if (env.log) { try { env.log(ev, data || {}); } catch (e) { /* never stops a run */ } } };
+  // an address shows this video: its id in the path (a query string may hold other ids)
+  const shows = (url, id) => { let p; try { p = new URL(String(url)).pathname; } catch (e) { p = String(url).split('?')[0]; } return p.includes(id); };
   // the page shows this job's video: false only when its address says another one (no answer reads as yes)
-  const onJob = (s, job) => !(s && s.ok && s.url) || String(s.url).includes(job.video_id);
+  const onJob = (s, job) => !(s && s.ok && s.url) || shows(s.url, job.video_id);
 
   async function waitFor(env, pred, timeoutMs, step) {
     const t0 = env.now();
@@ -217,7 +220,8 @@
         if (r.ok) { got.add(lines[i].n); if (!r.gone) recorded++; streak = 0; hard = 0; }
         else {
           failed.push({ n: lines[i].n, why: r.why });
-          if (TRANSIENT.test(r.why)) { streak++; hard = 0; } else { hard++; hardWhy = r.why; streak = 0; }
+          // the site moving on is no mood of the player: taken back before the next line, never counted towards a reopen
+          if (r.why === MOVED) { /* tried again in the second pass */ } else if (TRANSIENT.test(r.why)) { streak++; hard = 0; } else { hard++; hardWhy = r.why; streak = 0; }
         }
       }
       // one more try for the lines the player's moods failed (bounded: one pass)
@@ -240,7 +244,7 @@
       if (e !== STOP && e !== END) throw e;
       const status = e === STOP ? 'stopped' : 'ended';
       if (!recorded) return { status, recorded, failed };
-      const why = (env.stopWhy && env.stopWhy()) || 'stopped';
+      const why = (env.stopWhy && (await env.stopWhy())) || 'stopped';
       const named = new Set(failed.map((f) => f.n));
       const rest = lines.filter((l) => !got.has(l.n) && !named.has(l.n)).map((l) => ({ n: l.n, why }));
       const posted = await postDoneSafe(env, job, failed.concat(rest), true);
@@ -271,10 +275,10 @@
   async function openJobInner(job, env, fresh) {
     const P = env.player;
     const s0 = await P.state().catch(() => ({ ok: false }));
-    if (fresh || !(s0.ok && s0.url && s0.url.includes(job.video_id))) await env.navigate(job.url);
+    if (fresh || !(s0.ok && s0.url && shows(s0.url, job.video_id))) await env.navigate(job.url);
     const s = await waitFor(env, async () => {
       const x = await P.state().catch(() => ({ ok: false }));
-      return x.ok && x.url.includes(job.video_id) && x.readyState >= 2 && x.apiReady !== false && x;
+      return x.ok && shows(x.url, job.video_id) && x.readyState >= 2 && x.apiReady !== false && x;
     }, 45000, 500);
     if (!s) return { ok: false, why: 'the player did not start (profile, sign-in or "still watching" screen?)' };
     if (!env.streamAlive()) {

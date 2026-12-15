@@ -20,15 +20,25 @@ function flushOnce() {
 
 // The run log (⚙ → Copy run log): what each run did, for the learner to hand back. Each line's start, stop and reason
 // (from the recorder, src/walk.js), the capture's state, and every address change of the tab a run uses with what Ukai
-// made of it. Kept in chrome.storage.local, the last LOG_MAX entries; written one at a time (one writer: this worker).
-// Addresses only as site + path, and none off Netflix / Disney+.
-const LOG_MAX = 600;
-let logChain = Promise.resolve();
-function runLog(src, ev, data) {
-  const e = Object.assign({ t: Date.now(), src, ev }, data || {});
+// made of it. Kept in chrome.storage.local, the last LOG_MAX entries (a long episode's run, ~3 a line, and its start);
+// gathered for LOG_WAIT and written together, one write at a time (one writer: this worker). Addresses only as site +
+// path, and none off Netflix / Disney+.
+const LOG_MAX = 3000, LOG_WAIT = 400;
+let logChain = Promise.resolve(), logBuf = [], logTimer = null;
+function runLog(src, ev, data, t) {
+  logBuf.push(Object.assign({ t: typeof t === 'number' ? t : Date.now(), src, ev }, data || {}));
+  if (!logTimer) logTimer = setTimeout(logFlush, LOG_WAIT);
+  return logChain;
+}
+function logFlush() {
+  clearTimeout(logTimer);
+  logTimer = null;
+  const add = logBuf;
+  logBuf = [];
+  if (!add.length) return logChain;
   logChain = logChain.then(async () => {
     const { runLog: l } = await chrome.storage.local.get('runLog');
-    await chrome.storage.local.set({ runLog: (Array.isArray(l) ? l : []).concat([e]).slice(-LOG_MAX) });
+    await chrome.storage.local.set({ runLog: (Array.isArray(l) ? l : []).concat(add).slice(-LOG_MAX) });
   }).catch(() => {});
   return logChain;
 }
@@ -299,38 +309,49 @@ async function leaveLent(tabId, why) {
 }
 
 // He left the tab (`lentMoved`, on each address change Chrome reports): took it off Netflix / Disney+ (or out of Ukai's
-// sight: Ukai has no `tabs` permission, so on a site it has no host permission for Chrome gives no address at all), or to
-// a page of the site that is no episode (its logo, a title page, search). Not his:
+// sight: Ukai has no `tabs` permission, so on a site it has no host permission for Chrome gives no address at all), or
+// to another page of the site right after his own click or key in that tab (`lastInput`: its logo, an episode he picked,
+// search). Not his:
 // - the walk's own openings (`opening`, until its `settled`) and the site's redirects meanwhile, on the site;
 // - a load with no new address on the sites (a reload, a frame);
 // - the run's own episodes (the site adds to the address, never drops the id);
-// - another episode of the site's by itself: Netflix plays the next one at an episode's end in the same page, only its
-//   address changing (UKAI-AUTO-4: this stopped a live run as "you left the tab"). The walk sees it and takes the tab
-//   back to its episode (src/walk.js backOnJob).
-// A new page loaded in the tab that the walk did not open (`docStart`, from the content script) is his too, unless it is
-// one of the run's episodes loaded again.
+// - another page of the site's own, no hand of his in it: Netflix plays the next episode at an episode's end in the same
+//   page, only its address changing (UKAI-AUTO-4: this stopped a live run as "you left the tab"). The walk sees it and
+//   takes the tab back to its episode (src/walk.js backOnJob).
+// A new page loaded in the tab that the walk did not open (`docStart`, from the content script: also a page the back
+// button brings back whole) is his too, unless it is one of the run's episodes loaded again.
 const opening = new Set();
 function moveVerdict(u, hasUrl, isOpening, ids) {
   if (!onPlayerSite(u)) return 'his';
   if (!hasUrl || isOpening) return isOpening ? 'opening' : 'reload';
   if (onRunPage(u, ids)) return 'run';
-  if (H.isWatchUrl(u)) return 'site-moved-on';
-  return 'his';
+  return 'page'; // another page of the site: his only right after his click or key there
+}
+// his hand in the tab: the ms since his last click or key there (the content script counts only the browser's own,
+// trusted events), or null. A move this soon after one is his.
+const INPUT_MS = 15000;
+async function lastInput(tabId) {
+  const r = await D.bounded(chrome.tabs.sendMessage(tabId, { type: 'lastInput' }), 2000, 'no answer').catch(() => null);
+  return r && typeof r.ago === 'number' ? r.ago : null;
 }
 // (`wasOpening` read when Chrome told it, before anything is awaited: the walk's `settled` may land meanwhile)
 async function lentMoved(tabId, url, wasOpening = opening.has(tabId)) {
   const lent = await getLent();
   if (!lent || lent.tabId !== tabId || lent.left) return;
   const u = url || ((await chrome.tabs.get(tabId).catch(() => null)) || {}).url;
-  const verdict = moveVerdict(u, !!url, wasOpening, lent.ids);
-  runLog('bg', 'address', { tab: tabId, to: where(u), verdict });
+  let verdict = moveVerdict(u, !!url, wasOpening, lent.ids), input;
+  if (verdict === 'page') {
+    input = await lastInput(tabId);
+    verdict = input !== null && input < INPUT_MS ? 'his' : 'site-moved-on';
+  }
+  runLog('bg', 'address', { tab: tabId, to: where(u), verdict, input: input === undefined ? undefined : input === null ? 'none' : input + ' ms ago' });
   if (verdict === 'his') await leaveLent(tabId, 'stopped (you left the tab)');
 }
-async function docStarted(tabId, url, wasOpening = opening.has(tabId)) {
+async function docStarted(tabId, url, restored, wasOpening = opening.has(tabId)) {
   const lent = await getLent();
   if (!lent || lent.tabId !== tabId || lent.left) return;
   const ours = wasOpening || onRunPage(url, lent.ids);
-  runLog('bg', 'new-page', { tab: tabId, to: where(url), verdict: wasOpening ? 'opening' : ours ? 'run' : 'his' });
+  runLog('bg', 'new-page', { tab: tabId, to: where(url), restored: restored || undefined, verdict: wasOpening ? 'opening' : ours ? 'run' : 'his' });
   if (!ours) await leaveLent(tabId, 'stopped (the tab loaded a page Ukai didn\'t open)');
 }
 
@@ -402,10 +423,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (!m || (m.to && m.to !== 'background') || !OWN.has(m.type)) return false; // not for us: let others answer
   (async () => {
     switch (m.type) {
-      case 'runLog': await runLog(String(m.src || 'rec'), String(m.ev || '?'), m.data && typeof m.data === 'object' ? m.data : {}); return { ok: true };
+      case 'runLog': runLog(String(m.src || 'rec'), String(m.ev || '?'), m.data && typeof m.data === 'object' ? m.data : {}, m.t); return { ok: true };
       case 'docStart': { // the content script: a new page in a tab (top frame only)
         const tabId = sender && sender.tab && sender.tab.id;
-        if (typeof tabId === 'number' && !(sender.frameId > 0)) await docStarted(tabId, m.url || sender.url);
+        if (typeof tabId === 'number' && !(sender.frameId > 0)) await docStarted(tabId, m.url || sender.url, !!m.restored);
         return { ok: true };
       }
       case 'pair': return pairStart();

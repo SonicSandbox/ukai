@@ -60,6 +60,7 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
   const did = [];
   const calls = [];
   const windows = new Set();
+  const hand = { ago: null }; // his last click or key in a tab, as its content script answers (ms ago, or null)
   const offscreen = { state: 'idle' };
   Object.defineProperty(offscreen, 'got', { value: [], enumerable: false }); // what the recorder was sent
   const chrome = {
@@ -104,7 +105,11 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
         }
       },
       // the page's player answers ready (Record now's quiet-until-ready wait pauses it once)
-      sendMessage: async (id, m) => { did.push(['tabs.sendMessage', id, plain(m)]); return m.op === 'state' ? { result: { ok: true, apiReady: !!playerReady } } : { ok: true }; },
+      sendMessage: async (id, m) => {
+        did.push(['tabs.sendMessage', id, plain(m)]);
+        if (m.type === 'lastInput') return { ago: hand.ago };
+        return m.op === 'state' ? { result: { ok: true, apiReady: !!playerReady } } : { ok: true };
+      },
       onUpdated: event(on, 'updated'),
       onRemoved: event(on, 'tabRemoved'),
     },
@@ -143,8 +148,8 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
   };
   const ctx = {
     chrome, console: { log() {} }, TextEncoder, URL, encodeURIComponent, JSON, Promise, Date, Object, Array, Set, Map, String, Number, Error,
-    // the notice's once-a-second retry and the quiet-until-ready wait, without the second
-    setTimeout: (f, ms) => (ms === 1000 ? setImmediate(f) : setTimeout(f, fastLock && ms === 20000 ? 30 : ms)), clearTimeout,
+    // the notice's once-a-second retry and the quiet-until-ready wait, without the second; the run log's gathering (400 ms)
+    setTimeout: (f, ms) => (ms === 1000 || ms === 400 ? setImmediate(f) : setTimeout(f, fastLock && ms === 20000 ? 30 : ms)), clearTimeout,
     fetch: async (url, opts) => door(url, opts), AbortController,
   };
   ctx.self = ctx;
@@ -152,7 +157,7 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
   vm.createContext(ctx);
   vm.runInContext(read('src/background.js'), ctx, { filename: 'background.js' });
   const send = (m) => new Promise((resolve) => { if (!on.message(m, {}, (r) => resolve(plain(r)))) resolve(undefined); });
-  return { chrome, on, did, calls, windows, offscreen, send, tabs, hung };
+  return { chrome, on, did, calls, windows, offscreen, send, tabs, hung, hand };
 }
 
 test('the worker loads as in Chrome: every listener is there (a filter on one would stop the whole worker)', () => {
@@ -473,6 +478,7 @@ test('he goes elsewhere in that tab: the run stops with plain words, and he is n
   const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
   await bg.send(RECORD_NOW);
   await opensEpisode(bg);
+  bg.hand.ago = 400; // his click on a title (a page of the site's, the same page changing its address)
   bg.tabs[0].url = 'https://www.netflix.com/title/80000009';
   bg.on.updated(7, { url: bg.tabs[0].url });
   await settle();
@@ -610,6 +616,7 @@ test('the season walk: one message, it starts at once in his tab with its episod
   bg.on.updated(7, { url: 'https://www.netflix.com/watch/81000012' });
   await settle();
   assert.strictEqual(stops(bg).length, 0);
+  bg.hand.ago = 120; // Netflix's logo, clicked
   bg.on.updated(7, { url: 'https://www.netflix.com/browse' });
   await settle();
   assert.strictEqual(stops(bg).length, 1);
@@ -671,16 +678,46 @@ test('Netflix plays the next episode by itself in his tab (only its address chan
   }
 });
 
-test('Netflix\'s logo, a title page or search in that tab (the page itself, no load): still his leave', async () => {
-  for (const url of ['https://www.netflix.com/browse', 'https://www.netflix.com/search?q=x', 'https://www.netflix.com/title/80000009']) {
+test('his click or key in that tab, then Netflix\'s logo, a title, search or an episode he picked (the page itself, no load): his leave', async () => {
+  for (const url of ['https://www.netflix.com/browse', 'https://www.netflix.com/search?q=x', 'https://www.netflix.com/title/80000009',
+    'https://www.netflix.com/watch/81000007']) {
     const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
     await bg.send(RECORD_NOW);
     await opensEpisode(bg);
+    bg.hand.ago = 900;
     bg.tabs[0].url = url;
     bg.on.updated(7, { url });
     await settle();
     assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)'], url);
+    assert.strictEqual(logOf(bg).filter((e) => e.ev === 'address').pop().input, '900 ms ago');
   }
+});
+
+test('the site going to another of its pages with no hand of his (none, or longer than 15 s ago): the site\'s own, no leave', async () => {
+  for (const ago of [null, 15000, 600000]) {
+    const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+    await bg.send(RECORD_NOW);
+    await opensEpisode(bg);
+    bg.hand.ago = ago;
+    bg.tabs[0].url = 'https://www.netflix.com/browse'; // e.g. after a finale's end screen
+    bg.on.updated(7, { url: bg.tabs[0].url });
+    await settle();
+    assert.strictEqual(stops(bg).length, 0, String(ago));
+    assert.strictEqual(logOf(bg).filter((e) => e.ev === 'address').pop().verdict, 'site-moved-on');
+  }
+});
+
+test('the back button bringing a page back whole (no new script run, only its pageshow): his leave unless it is the run\'s', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  await opensEpisode(bg);
+  await fromTab(bg, { type: 'docStart', url: JOB.url, restored: true }, 7);
+  await settle();
+  assert.strictEqual(stops(bg).length, 0);
+  await fromTab(bg, { type: 'docStart', url: 'https://www.netflix.com/browse', restored: true }, 7);
+  await settle();
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (the tab loaded a page Ukai didn\'t open)']);
+  assert.strictEqual(logOf(bg).filter((e) => e.ev === 'new-page').pop().restored, true);
 });
 
 test('a new page loaded in that tab that the walk did not open: his leave, even another episode; the walk\'s own loads and a reload of its episode are not', async () => {
@@ -731,11 +768,14 @@ test('the run log: the run\'s start, every address change with its verdict, the 
   assert.deepStrictEqual(log.filter((e) => e.ev === 'address').map((e) => e.verdict), ['opening', 'his']); // the walk's load, then his move
 });
 
-test('the run log keeps the last 600 entries, oldest dropped first', async () => {
-  const bg = loadBackground({ local: { token: 'T', runLog: Array.from({ length: 600 }, (_, i) => ({ t: i, src: 'rec', ev: 'old' + i })) } });
-  await bg.send({ to: 'background', type: 'runLog', src: 'rec', ev: 'new', data: {} });
+test('the run log keeps the last 3000 entries, oldest dropped first; the recorder\'s entries keep their own time', async () => {
+  const bg = loadBackground({ local: { token: 'T', runLog: Array.from({ length: 3000 }, (_, i) => ({ t: i, src: 'rec', ev: 'old' + i })) } });
+  await bg.send({ to: 'background', type: 'runLog', src: 'rec', ev: 'new', data: {}, t: 1765788000123 });
+  await bg.send({ to: 'background', type: 'runLog', src: 'rec', ev: 'newer', data: {} });
+  await settle();
   const log = logOf(bg);
-  assert.strictEqual(log.length, 600);
-  assert.strictEqual(log[0].ev, 'old1');
-  assert.strictEqual(log[599].ev, 'new');
+  assert.strictEqual(log.length, 3000);
+  assert.strictEqual(log[0].ev, 'old2');
+  assert.deepStrictEqual(log.slice(-2).map((e) => e.ev), ['new', 'newer']);
+  assert.strictEqual(log[2998].t, 1765788000123);
 });

@@ -511,15 +511,42 @@ test('after the job, the learner\'s point is never set on another episode the si
 });
 
 test('the capture ends in the middle of a clip: nothing of it is posted, the run ends with the recorder\'s words for the rest', async () => {
+  // as offscreen.js: the capture's end turns the stop on too (`stops`), and its words come a moment later (a promise)
+  for (const stops of [false, true]) {
   let alive = true;
   const w = world({ tick: (x) => { if (x.clips.length === 1 && x.rec && x.t > 201) alive = false; } });
   w.env.streamAlive = () => alive;
-  w.env.stopWhy = () => 'stopped (the tab\'s recording ended by itself)';
+  if (stops) w.env.shouldStop = () => !alive;
+  w.env.stopWhy = async () => 'stopped (the tab\'s recording ended by itself)';
   const r = await W.runBatch([job(1, [[0, 100, 103], [1, 200, 204], [2, 300, 302]])], w.env);
-  assert.strictEqual(r.status, 'ended');
+  assert.strictEqual(r.status, stops ? 'stopped' : 'ended');
   assert.deepStrictEqual(w.clips.map((c) => c.n), [0]);
   assert.deepStrictEqual(w.done, [{ job: 1, failed: [{ n: 1, why: 'stopped (the tab\'s recording ended by itself)' }, { n: 2, why: 'stopped (the tab\'s recording ended by itself)' }] }]);
-  assert.ok(w.runLog.some((e) => e.ev === 'line-cut' && e.by === 'capture ended' && e.n === 1));
+  assert.ok(w.runLog.some((e) => e.ev === 'line-cut' && e.by === (stops ? 'stop' : 'capture ended') && e.n === 1));
+  }
+});
+
+test('an id in the address\'s query is not the episode: the page with another episode in its path is taken back', async () => {
+  let moved = false;
+  const w = world({ afterClip: (x) => { if (!moved) { moved = true; x.url = 'https://x/watch/V9?tctx=V1'; x.t = 0; } } });
+  const r = await W.runBatch([job(1, [[0, 100, 103], [1, 200, 202]])], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.ok(w.runLog.some((e) => e.ev === 'moved-on'), 'V1 in the query read as the episode');
+  assert.ok(w.clips.every((c) => c.s >= 99 && c.e < 210), JSON.stringify(w.clips));
+});
+
+test('the site moving on mid-clip three times is no player mood: never reopened as "would not play"', async () => {
+  // each of three lines' clips cut by the site moving on: taken back each time, never counted towards the 3-in-a-row
+  let n = 0;
+  const w = world({ tick: (x) => { if (n < 3 && x.rec && x.playing && x.url.endsWith('V1') && x.t > (100 + n * 100) + 0.5) { n++; nextEpisode(x); } } });
+  let navs = 0;
+  const nav = w.env.navigate;
+  w.env.navigate = async (u) => { navs++; return nav(u); };
+  const r = await W.runBatch([job(1, [[0, 100, 103], [1, 200, 203], [2, 300, 303], [3, 400, 403]])], w.env);
+  assert.strictEqual(r.status, 'done', JSON.stringify(r));
+  assert.deepStrictEqual(w.done[0].failed, []);
+  assert.strictEqual(w.clips.length, 4);
+  assert.strictEqual(navs, 3, 'one take-back a move, no reopen on top: ' + navs);
 });
 
 test('the run log: each line\'s start, its clip or its reason, and each job\'s end', async () => {
@@ -533,4 +560,13 @@ test('the run log: each line\'s start, its clip or its reason, and each job\'s e
   const w3 = world();
   w3.env.log = () => { throw new Error('storage full'); };
   assert.strictEqual((await W.runBatch([job(1, [[0, 100, 103]])], w3.env)).status, 'done');
+});
+
+test('a site that cuts every clip by moving on: left waiting as "the site moved on", never "the player would not play"', async () => {
+  const w = world({ tick: (x) => { if (x.rec && x.playing && x.url.endsWith('V1') && x.t % 100 > 0.5) nextEpisode(x); } });
+  const lines = Array.from({ length: 12 }, (_, i) => [i, 100 + i * 100, 103 + i * 100]);
+  const r = await W.runBatch([job(1, lines)], w.env);
+  assert.deepStrictEqual([r.results[0].status, r.results[0].why], ['stuck', 'the site moved on to another video']);
+  assert.deepStrictEqual(w.clips, []);
+  assert.deepStrictEqual(w.done, []);
 });

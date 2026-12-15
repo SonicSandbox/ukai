@@ -22,7 +22,8 @@ function track(kind) {
 }
 
 // the recorder with a fake capture; the walk replaced by one that waits until the test lets it look at its env
-function loadRecorder() {
+// `tab`: what the background answers when asked whether the tab is still there ({alive: true} while it is)
+function loadRecorder(tab = () => ({ alive: true })) {
   let onMessage = null;
   const relayed = [];
   const tracks = [track('audio'), track('video')];
@@ -30,7 +31,7 @@ function loadRecorder() {
   const chrome = {
     runtime: {
       onMessage: { addListener: (f) => { onMessage = f; } },
-      sendMessage: async (m) => { relayed.push(plain(m)); return m.type === 'tabAlive' ? { alive: true } : { ok: true }; },
+      sendMessage: async (m) => { relayed.push(plain(m)); return m.type === 'tabAlive' ? (relayed.filter((x) => x.type === 'tabAlive').length === 1 ? { alive: true } : tab()) : { ok: true }; },
     },
   };
   const el = () => ({ play: async () => {}, getContext: () => ({ drawImage() {}, getImageData: () => ({ data: [] }) }), muted: false });
@@ -66,12 +67,12 @@ test('the capture ends by itself mid-run: the tab is muted at once, the run stop
   await settle();
   assert.strictEqual(env.streamAlive(), false, 'a capture with its sound gone read as alive');
   assert.strictEqual(env.shouldStop(), true);
-  assert.strictEqual(env.stopWhy(), 'stopped (the tab\'s recording ended by itself)');
+  assert.strictEqual(await env.stopWhy(), 'stopped (the tab\'s recording ended by itself)');
   assert.ok(o.relayed.some((m) => m.type === 'muteTab' && m.tabId === 7 && m.on === true), 'not muted at once');
   assert.ok(o.relayed.some((m) => m.type === 'runLog' && m.ev === 'capture-ended' && m.data.track === 'audio'));
   // a later Stop (his, or "you left the tab") keeps the first words
   await o.send({ to: 'offscreen', type: 'stop', why: 'stopped (you left the tab)' });
-  assert.strictEqual(env.stopWhy(), 'stopped (the tab\'s recording ended by itself)');
+  assert.strictEqual(await env.stopWhy(), 'stopped (the tab\'s recording ended by itself)');
   o.finish({ status: 'stopped', results: [] });
   await settle();
   const st = await o.send({ to: 'offscreen', type: 'status' });
@@ -89,6 +90,8 @@ test('a Stop before any track ends keeps its own words; the tracks Ukai stops at
   assert.strictEqual((await o.send({ to: 'offscreen', type: 'status' })).result.why, 'stopped (you left the tab)');
   assert.ok(o.tracks.every((t) => t.readyState === 'ended'), 'the capture was let go');
   assert.ok(!o.relayed.some((m) => m.type === 'runLog' && m.ev === 'capture-ended'));
+  const evs = o.relayed.filter((m) => m.type === 'runLog').map((m) => m.ev);
+  for (const ev of ['run-start', 'capture-live', 'stop', 'run-end', 'release']) assert.ok(evs.includes(ev), ev + ' not logged: ' + evs);
   // the tab closed: the background's Stop ("the tab was closed") and Chrome ending the capture come together; the first
   // words stay (the capture ending is its effect, not another cause)
   const c = loadRecorder();
@@ -96,9 +99,46 @@ test('a Stop before any track ends keeps its own words; the tracks Ukai stops at
   await settle();
   await c.send({ to: 'offscreen', type: 'stop', why: 'stopped (the tab was closed)' });
   c.tracks[1].endByChrome();
-  assert.strictEqual(c.env().stopWhy(), 'stopped (the tab was closed)');
-  const evs = o.relayed.filter((m) => m.type === 'runLog').map((m) => m.ev);
-  for (const ev of ['run-start', 'capture-live', 'stop', 'run-end', 'release']) assert.ok(evs.includes(ev), ev + ' not logged: ' + evs);
+  assert.strictEqual(await c.env().stopWhy(), 'stopped (the tab was closed)');
+});
+
+test('the tab closed, its capture\'s end heard first (the likelier order in Chrome): "the tab was closed", never "ended by itself"', async () => {
+  // the background answers "not alive" for a closed tab; and its own Stop may land while that answer is on its way
+  for (const late of [false, true]) {
+    const o = loadRecorder(() => ({ alive: false }));
+    await o.send({ to: 'offscreen', type: 'start', tabId: 7, streamId: 's', token: 'T', here: true, jobs: [] });
+    await settle();
+    o.tracks[1].endByChrome();
+    assert.strictEqual(o.env().shouldStop(), true, 'stopped at once');
+    if (late) await o.send({ to: 'offscreen', type: 'stop', why: 'stopped (the tab was closed)' });
+    assert.strictEqual(await o.env().stopWhy(), 'stopped (the tab was closed)');
+    o.finish({ status: 'stopped', results: [] });
+    await settle();
+    assert.strictEqual((await o.send({ to: 'offscreen', type: 'status' })).result.why, 'stopped (the tab was closed)');
+  }
+  // closing the tab marks it left in the background before its Stop goes: asked meanwhile, the background says "not
+  // lent" (as for a leave); the Stop's words, landing before that answer, are the ones kept. And the run's result waits
+  // for the words: the walk ending before the answer still says why.
+  let answer;
+  const d = loadRecorder(() => new Promise((r) => { answer = r; }));
+  await d.send({ to: 'offscreen', type: 'start', tabId: 7, streamId: 's', token: 'T', here: true, jobs: [] });
+  await settle();
+  d.tracks[1].endByChrome();
+  await settle();
+  d.finish({ status: 'stopped', results: [] });
+  await d.send({ to: 'offscreen', type: 'stop', why: 'stopped (the tab was closed)' });
+  await settle();
+  assert.strictEqual((await d.send({ to: 'offscreen', type: 'status' })).state, 'running', 'finished before its words were known');
+  answer({ alive: false, why: 'Ukai records only in the tab you pressed Record now in, or in its own window.' });
+  await settle();
+  assert.strictEqual(await d.env().stopWhy(), 'stopped (the tab was closed)');
+  assert.strictEqual((await d.send({ to: 'offscreen', type: 'status' })).result.why, 'stopped (the tab was closed)');
+  // he had left the tab (the background no longer lends it): his leave's words
+  const l = loadRecorder(() => ({ alive: false, why: 'Ukai records only in the tab you pressed Record now in, or in its own window.' }));
+  await l.send({ to: 'offscreen', type: 'start', tabId: 7, streamId: 's', token: 'T', here: true, jobs: [] });
+  await settle();
+  l.tracks[0].endByChrome();
+  assert.strictEqual(await l.env().stopWhy(), 'stopped (you left the tab)');
 });
 
 // options/options.js on a fake page: the ⚙ page's Copy run log
@@ -144,4 +184,38 @@ test('Copy run log with no run yet, or a clipboard that refuses: says so, never 
   const o2 = loadOptions({ runLog: [{ t: 1, src: 'bg', ev: 'lent' }] }, 'Document is not focused.');
   await o2.els.copyLog.onclick();
   assert.strictEqual(o2.els.logMsg.children[0].textContent, '✗ Couldn\'t copy');
+});
+
+// src/content.js on a fake Netflix page: his hand (only the browser's trusted clicks and keys) and the page's start
+function loadContent() {
+  const on = {};
+  let onMsg = null;
+  const sent = [];
+  const win = { addEventListener: (k, f) => { (on[k] = on[k] || []).push(f); } };
+  const ctx = vm.createContext({
+    window: win, JSON, Date, Object, Array, Set, Map, Promise, String, Number, Math, URL, console: { log() {} },
+    setTimeout, clearTimeout, setInterval() {},
+    document: { title: 'Netflix', querySelector: () => null },
+    location: { href: 'https://www.netflix.com/watch/81947282?trackId=1', hostname: 'www.netflix.com' },
+    chrome: { runtime: { onMessage: { addListener(f) { onMsg = f; } }, sendMessage: async (m) => { sent.push(plain(m)); return { ok: true }; } } },
+  });
+  ctx.self = ctx;
+  for (const f of ['src/parsers.js', 'src/sites/netflix.js', 'src/content.js']) vm.runInContext(read(f), ctx, { filename: f });
+  const fire = (k, e) => (on[k] || []).forEach((f) => f(e));
+  const ask = (m) => new Promise((resolve) => { onMsg(m, {}, (r) => resolve(plain(r))); });
+  return { fire, ask, sent };
+}
+
+test('the page tells it started, and again when the back button brings it back whole; only trusted clicks and keys are his hand', async () => {
+  const c = loadContent();
+  assert.deepStrictEqual(c.sent, [{ type: 'docStart', url: 'https://www.netflix.com/watch/81947282?trackId=1', restored: false }]);
+  c.fire('pageshow', { persisted: false });
+  c.fire('pageshow', { persisted: true });
+  assert.deepStrictEqual(c.sent.map((m) => m.restored), [false, true]);
+  assert.deepStrictEqual(await c.ask({ type: 'lastInput' }), { ago: null });
+  c.fire('keydown', { isTrusted: false }); // a page's own synthetic event (or the walk's commands): not his
+  assert.deepStrictEqual(await c.ask({ type: 'lastInput' }), { ago: null });
+  c.fire('pointerdown', { isTrusted: true });
+  const r = await c.ask({ type: 'lastInput' });
+  assert.ok(r.ago >= 0 && r.ago < 1000, JSON.stringify(r));
 });

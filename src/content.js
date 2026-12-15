@@ -167,8 +167,16 @@
     document.documentElement.appendChild(host);
   }
 
+  // his last click or key in this page: only the browser's own (trusted) events, never the walk's player commands. The
+  // background asks when the page's address changes during a run: a move right after one is his (src/background.js)
+  let input = null;
+  const hand = (e) => { if (e.isTrusted) input = Date.now(); };
+  window.addEventListener('pointerdown', hand, true);
+  window.addEventListener('keydown', hand, true);
+
   chrome.runtime.onMessage.addListener((m, _s, reply) => {
     if (m && m.type === 'getState') reply(state());
+    else if (m && m.type === 'lastInput') reply({ ago: input === null ? null : Date.now() - input });
     else if (m && m.type === 'notice') { notice(m.text); reply({ ok: true }); }
     else if (m && m.type === 'getCues') reply({ cues: cuesOf(m.key) });
     else if (m && m.type === 'player') {
@@ -182,7 +190,12 @@
   });
 
   log('content script ready on', location.hostname);
-  // a new page in this tab (this script runs once per page, top frame only): the background tells a page a run's walk
-  // opened from one it did not, in the tab a run is using (src/background.js docStarted)
-  try { chrome.runtime.sendMessage({ type: 'docStart', url: location.href }).catch(() => {}); } catch (e) { /* Ukai reloaded */ }
+  // a new page in this tab (this script runs once per page, top frame only; a page the back button brings back whole
+  // runs it no more, so that is told too): the background tells a page a run's walk opened from one it did not, in the
+  // tab a run is using (src/background.js docStarted)
+  const docStart = (restored) => {
+    try { chrome.runtime.sendMessage({ type: 'docStart', url: location.href, restored }).catch(() => {}); } catch (e) { /* Ukai reloaded */ }
+  };
+  docStart(false);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) docStart(true); });
 })();

@@ -9,10 +9,13 @@ const log = (...a) => globalThis.UKAI_DEBUG && console.log('[surasura]', ...a);
 let status = { state: 'idle' };
 let stopFlag = false;
 let stopWhy = null; // the words a Stop gives the lines it leaves (the background's: he left or closed the tab)
+let whyPending = null; // the capture ended: which words, once the background said whether the tab is still there
+// the words, once known (the walk asks when it hands back the lines a Stop left)
+const whyNow = async () => { if (whyPending) await whyPending; return stopWhy; };
 
 const relay = (msg) => chrome.runtime.sendMessage(Object.assign({ to: 'background' }, msg));
 // the run log (the background keeps it in chrome.storage.local; ⚙ → Copy run log): never awaited, never stops a run
-const runLog = (ev, data) => { relay({ type: 'runLog', src: 'rec', ev, data: data || {} }).catch(() => {}); };
+const runLog = (ev, data) => { relay({ type: 'runLog', src: 'rec', ev, data: data || {}, t: Date.now() }).catch(() => {}); };
 const trackState = (stream) => (stream ? stream.getTracks().map((t) => t.kind + ':' + t.readyState + (t.muted ? '/muted' : '')).join(' ') : 'none');
 
 // The tab's capture: its picture and sound, which then no longer reach the speakers. Held for a whole run, it also keeps
@@ -24,15 +27,24 @@ const capture = (streamId) => navigator.mediaDevices.getUserMedia({
 
 const until = (ms) => { const end = Date.now() + ms; return () => Date.now() > end; };
 
-// the capture is live: the tab may sound (only into the capture). The capture ending by itself (the tab closed, Chrome
-// ended it): the tab is muted again at once and the run stops with those words, so the lines left are never reported
-// failed for another reason. (A track Ukai stops itself fires no 'ended'.) Its mute / unmute is only logged.
+// the capture is live: the tab may sound (only into the capture). The capture ending (the tab closed, or Chrome ended
+// it by itself): the tab is muted again at once and the run stops at once, with words that say which, so the lines left
+// are never reported failed for another reason. Closing the tab ends the capture here before the background's "the tab
+// was closed" arrives: the background is asked. (A track Ukai stops itself fires no 'ended'.) Mute / unmute: logged.
 async function holding(m, stream) {
   stream.getTracks().forEach((t) => {
     t.onended = () => {
       runLog('capture-ended', { track: t.kind, tracks: trackState(stream) });
       relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {});
-      if (!stopFlag && !stopWhy) stopWhy = 'stopped (the tab\'s recording ended by itself)';
+      if (!stopFlag && !stopWhy && !whyPending) {
+        whyPending = relay({ type: 'tabAlive', tabId: m.tabId }).catch(() => null).then((a) => {
+          if (!stopWhy) {
+            stopWhy = a && a.alive === true ? 'stopped (the tab\'s recording ended by itself)'
+              : a && a.why ? 'stopped (you left the tab)' : 'stopped (the tab was closed)';
+          }
+          runLog('capture-ended-why', { why: stopWhy });
+        });
+      }
       stopFlag = true;
     };
     t.onmute = () => runLog('capture-muted', { track: t.kind });
@@ -53,6 +65,7 @@ async function release(m, stream) {
 async function startBatch(m) {
   stopFlag = false;
   stopWhy = null;
+  whyPending = null;
   const here = !!m.here;
   status = { state: 'running', here, message: 'Starting…' };
   runLog('run-start', { here, jobs: (m.jobs || []).map((j) => ({ job: j.job, video: j.video_id, lines: (j.lines || []).length })) });
@@ -120,7 +133,7 @@ async function startBatch(m) {
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       shouldStop: () => stopFlag,
-      stopWhy: () => stopWhy,
+      stopWhy: whyNow,
       onProgress: (p) => { status = { state: 'running', here, progress: p }; log('progress', JSON.stringify(p)); },
       navigate: (url) => relay({ type: 'navigate', tabId: m.tabId, url }),
       settled: (ok) => relay({ type: 'settled', tabId: m.tabId, ok }),
@@ -142,6 +155,7 @@ async function startBatch(m) {
       },
     };
     const r = await W.runBatch(m.jobs, env);
+    await whyNow();
     log('batch finished:', JSON.stringify(r));
     runLog('run-end', { status: r.status, why: stopWhy || undefined, tracks: trackState(stream) });
     status = { state: 'finished', at: Date.now(), result: Object.assign(r, stopWhy ? { why: stopWhy } : {}) };
@@ -160,6 +174,7 @@ async function startBatch(m) {
 async function startSeason(m) {
   stopFlag = false;
   stopWhy = null;
+  whyPending = null;
   status = { state: 'running', here: true, progress: { kind: 'season', i: 0, n: m.episodes.length, title: '', done: 0 } };
   let stream = null;
   const ask = async (msg) => {
@@ -192,6 +207,7 @@ async function startSeason(m) {
     stream = await capture(m.streamId);
     await holding(m, stream);
     const r = await self.SurasuraSeason.walkSeason({ episodes: m.episodes, language: m.language }, env);
+    await whyNow();
     log('season finished:', JSON.stringify(r));
     status = { state: 'finished', at: Date.now(), result: { kind: 'season', status: r.status, results: r.results, message: r.message || stopWhy || undefined } };
   } catch (e) {
@@ -223,7 +239,8 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
     }, (e) => { status = was; reply({ ok: false, why: String((e && e.message) || e) }); });
     return true; // async reply
   } else if (m.type === 'stop') {
-    if (!stopFlag && m.why) stopWhy = String(m.why); // the first Stop's words
+    // the first Stop's words; also one that lands while the capture's end is still being asked about (the tab closed)
+    if (m.why && !stopWhy && (!stopFlag || whyPending)) stopWhy = String(m.why);
     if (status.state === 'running') runLog('stop', { why: m.why || 'Stop pressed', first: !stopFlag });
     stopFlag = true;
     reply({ ok: true });
