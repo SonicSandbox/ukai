@@ -13,12 +13,19 @@ async function initSeasonPending(tab) {
   start.onclick = async () => {
     const own = Object.keys((await chrome.storage.session.get('own').catch(() => ({}))).own || {}).map(Number);
     const open = H.watchTabs(await chrome.tabs.query({ url: ['*://*.netflix.com/*', '*://*.disneyplus.com/*'] }), own);
-    if (open.length) {
-      msg.className = 'bad';
-      msg.textContent = 'You still have a video open. Netflix lets only one play, so go back from the player to the browse page first, then press this again.';
-      return;
-    }
     start.disabled = true;
+    if (open.length) {
+      // his press: Ukai presses the player's own back arrow in his tab (no reload), then goes on
+      msg.className = '';
+      msg.textContent = 'Leaving your video (the player\'s own back arrow)…';
+      const lv = await self.SurasuraLeave.leavePlayers(open, self.SurasuraLeave.chromeEnv(chrome, H));
+      if (!lv.ok) {
+        msg.className = 'bad';
+        msg.textContent = 'You still have a video open and Ukai could not leave it for you (' + lv.why + '). Netflix lets only one play, so go back from the player to the browse page first, then press this again.';
+        start.disabled = false;
+        return;
+      }
+    }
     const url = 'https://www.netflix.com/watch/' + season.episodes[0].id;
     const { token } = await chrome.storage.local.get('token');
     // one message: the background opens the window AND starts the walk (the popup closes when the window takes focus)

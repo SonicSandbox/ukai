@@ -49,6 +49,8 @@ function loadBackground(storage, door) {
       onStartup: { addListener: () => {} },
       sendMessage: async () => null,
     },
+    tabs: { onUpdated: { addListener: () => {} } }, // Record by itself listens; these tests never fire it
+    windows: { onRemoved: { addListener: () => {} } },
     alarms: {
       create: (name, info) => { alarms.set(name, info); },
       clear: async (name) => alarms.delete(name),

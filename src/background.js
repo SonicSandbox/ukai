@@ -1,6 +1,7 @@
-importScripts('debug.js', 'delivery.js', 'hosts.js');
+importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js');
 const D = self.SurasuraDelivery;
 const H = self.SurasuraHosts;
+const A = self.SurasuraAuto;
 const deps = {
   fetch: (...a) => fetch(...a),
   storage: {
@@ -39,9 +40,10 @@ function loadComplete(tabId, timeoutMs) {
 const MINIMIZE = false;
 
 // Ukai's own window on a site address: muted; `badge` puts a mark on its icon (the one press for a recording).
-async function openOwnWindow(url, badge) {
+// `focused: false` for the window Ukai opens by itself: it never takes the keys from what the learner is doing.
+async function openOwnWindow(url, badge, focused = true) {
   if (!H.isSiteUrl(url, H.siteHosts(chrome.runtime.getManifest()))) return { error: 'not an allowed site address' };
-  const win = await chrome.windows.create({ url, type: 'normal', width: 1100, height: 700, focused: true });
+  const win = await chrome.windows.create({ url, type: 'normal', width: 1100, height: 700, focused });
   const tab = win.tabs[0];
   await chrome.tabs.update(tab.id, { muted: true }); // nothing is heard before the capture takes over
   const { own } = await chrome.storage.session.get('own');
@@ -115,6 +117,60 @@ async function pairWait() {
   }
 }
 
+// Record by itself (the option; src/auto.js): the window Ukai opens when episodes wait. `auto` (session storage) is
+// that window; the option and the back-off live in local storage.
+const SITE_TABS = ['*://*.netflix.com/*', '*://*.disneyplus.com/*'];
+const ownTabIds = async () => Object.keys((await chrome.storage.session.get('own')).own || {}).map(Number);
+const offStatus = () => chrome.runtime.sendMessage({ to: 'offscreen', type: 'status' }).catch(() => null);
+const autoEnv = {
+  now: () => Date.now(),
+  get: async (k) => (await chrome.storage[k === 'auto' ? 'session' : 'local'].get(k))[k],
+  set: (k, v) => chrome.storage[k === 'auto' ? 'session' : 'local'].set({ [k]: v }),
+  remove: (k) => chrome.storage[k === 'auto' ? 'session' : 'local'].remove(k),
+  token: async () => (await chrome.storage.local.get('token')).token || null,
+  jobs: (token) => D.getJobs(token, deps.fetch),
+  players: async () => H.watchTabs(await chrome.tabs.query({ url: SITE_TABS }), await ownTabIds()),
+  busy: async () => {
+    const st = await offStatus();
+    if (st && st.state === 'running') return true;
+    for (const id of await ownTabIds()) { try { await chrome.tabs.get(id); return true; } catch (e) { /* closed */ } }
+    return false;
+  },
+  open: (url) => openOwnWindow(url, true, false),
+  notice: (tabId, jobs) => { showNotice(tabId, jobs); }, // not awaited: the page is still loading
+  close: (windowId) => chrome.windows.remove(windowId).catch(() => {}),
+  stop: () => chrome.runtime.sendMessage({ to: 'offscreen', type: 'stop' }).catch(() => {}),
+  exists: async (windowId) => { try { await chrome.windows.get(windowId); return true; } catch (e) { return false; } },
+};
+let autoLooking = false;
+async function autoTick() {
+  if (autoLooking) return;
+  autoLooking = true;
+  try {
+    const r = await A.tick(autoEnv);
+    if (r !== 'off') globalThis.UKAI_DEBUG && console.log('[surasura] record by itself:', r);
+  } catch (e) {
+    globalThis.UKAI_DEBUG && console.log('[surasura] record by itself failed:', e);
+  } finally {
+    autoLooking = false;
+  }
+}
+
+// the words on the page of the waiting window, once its content script answers (best effort)
+async function showNotice(tabId, jobs) {
+  const cmd = (await chrome.commands.getAll().catch(() => [])).find((c) => c.name === '_execute_action');
+  const text = A.noticeText(jobs, cmd && cmd.shortcut);
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const w = await autoEnv.get('auto');
+    if (!w || w.tabId !== tabId || w.started) return; // pressed or closed meanwhile
+    try {
+      const r = await chrome.tabs.sendMessage(tabId, { type: 'notice', text });
+      if (r && r.ok) return;
+    } catch (e) { /* the page is still loading */ }
+  }
+}
+
 const OWN = new Set(['pair', 'forgetToken', 'muteTab', 'openOwn', 'startSeasonOwn', 'tabAlive', 'ownReady', 'closeWindow', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab']);
 
 // Only a tab Ukai opened itself may be recorded, un-muted, muted, paged or navigated (never the learner's own).
@@ -142,7 +198,13 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
       case 'startBatch': {
         if (!(await isOwn(m.tabId))) return NOT_OWN;
         await ensureOffscreen();
-        return chrome.runtime.sendMessage(Object.assign({}, m, { to: 'offscreen', type: 'start' }));
+        const r = await chrome.runtime.sendMessage(Object.assign({}, m, { to: 'offscreen', type: 'start' }));
+        const w = await autoEnv.get('auto');
+        if (r && r.ok && w && w.tabId === m.tabId) { // the press in the window Ukai opened by itself
+          await autoEnv.set('auto', Object.assign({}, w, { started: true }));
+          chrome.tabs.sendMessage(m.tabId, { type: 'notice', text: null }).catch(() => {});
+        }
+        return r;
       }
       case 'content': { // offscreen -> content script in the tab
         if (!(await isOwn(m.tabId))) return NOT_OWN;
@@ -214,6 +276,18 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
 chrome.alarms.create('flush', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'pair') pairWait();
-  if (a.name === 'flush') D.flush(deps).then((r) => r.sent && globalThis.UKAI_DEBUG && console.log('[surasura] delivered queued subtitles:', r.sent));
+  if (a.name === 'flush') {
+    D.flush(deps).then((r) => r.sent && globalThis.UKAI_DEBUG && console.log('[surasura] delivered queued subtitles:', r.sent));
+    autoTick();
+  }
+});
+// a tab of his becoming a player: at once, not at the next minute (the waiting window closes, a run stops)
+chrome.tabs.onUpdated.addListener((_id, info) => { if (info.url && H.isWatchUrl(info.url)) autoTick(); });
+chrome.windows.onRemoved.addListener(async (windowId) => {
+  const w = await autoEnv.get('auto');
+  if (!w || w.windowId !== windowId) return; // any other window: nothing to ask
+  const st = await offStatus();
+  const next = await A.windowGone(autoEnv, windowId, st && st.state === 'finished' ? st.result : null);
+  if (next) globalThis.UKAI_DEBUG && console.log('[surasura] record by itself: window gone, next look after', new Date(next.nextAt).toLocaleTimeString());
 });
 chrome.runtime.onStartup.addListener(() => D.flush(deps));

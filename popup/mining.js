@@ -2,6 +2,7 @@
 async function initMining(tab, st) {
   const box = document.getElementById('mining');
   const D = self.SurasuraDelivery;
+  const A = self.SurasuraAuto;
   // the box is drawn again only when what it shows changed (a click on a checkbox or a pressed button is kept)
   let shown = null;
   const say = (html, key) => {
@@ -16,6 +17,9 @@ async function initMining(tab, st) {
   // the tabs Ukai opened itself (background keeps this in session storage)
   const ownIds = Object.keys((await chrome.storage.session.get('own').catch(() => ({}))).own || {}).map(Number);
   const isOwn = !!tab && ownIds.includes(tab.id);
+  // the window Ukai opened by itself (Record by itself): this press, the one Chrome needs, starts it all
+  const auto = (await chrome.storage.session.get('auto').catch(() => ({}))).auto;
+  let autoStart = isOwn && !!auto && auto.tabId === tab.id && !auto.started;
 
   let note = null; // what to do next, kept on screen (the box is drawn again every few seconds)
 
@@ -34,8 +38,31 @@ async function initMining(tab, st) {
     return 2000;
   }
 
+  // capture this tab (the press just made allows it) and hand the batch to the offscreen recorder
+  async function start(order, token) {
+    let streamId;
+    try {
+      streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+    } catch (e) {
+      return say([el('p', 'Could not start capturing this tab: ' + e.message, { className: 'bad' })]);
+    }
+    const r = await chrome.runtime.sendMessage({
+      type: 'startBatch', tabId: tab.id, streamId, token, jobs: order,
+      windowId: tab.windowId, // Ukai's own window: closed afterwards
+    });
+    if (!r || !r.ok) return say([el('p', 'Could not start: ' + ((r && r.why) || 'no answer'), { className: 'bad' })]);
+    shown = null;
+    render();
+  }
+
   function renderIdle(bs, j, token, key) {
     const parts = [];
+    if (autoStart && j.status === 'ok' && j.jobs.length) {
+      autoStart = false; // once
+      say([el('h3', 'Mining'), el('p', `Recording ${j.jobs.length} episode(s) by itself…`)]);
+      start(A.order(j.jobs, auto.job), token);
+      return;
+    }
     if (bs && bs.state === 'finished') parts.push(el('p', describe(bs.result), { className: 'ok' }));
     if (j.status === 'badtoken') {
       // never hidden: a token Surasura no longer knows would leave episodes waiting with nothing said
@@ -68,26 +95,13 @@ async function initMining(tab, st) {
       const b = el('button', `Record ${here.lines.length} clips for "${here.title}"`);
       b.onclick = async () => {
         b.disabled = true;
-        const order = [here].concat(others.length && cb.checked ? others : []);
-        let streamId;
-        try {
-          streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
-        } catch (e) {
-          return say([el('p', 'Could not start capturing this tab: ' + e.message, { className: 'bad' })]);
-        }
-        const r = await chrome.runtime.sendMessage({
-          type: 'startBatch', tabId: tab.id, streamId, token, jobs: order,
-          windowId: tab.windowId, // Ukai's own window: closed afterwards
-        });
-        if (!r || !r.ok) return say([el('p', 'Could not start: ' + ((r && r.why) || 'no answer'), { className: 'bad' })]);
-        shown = null;
-        render();
+        await start([here].concat(others.length && cb.checked ? others : []), token);
       };
       parts.push(b);
     } else {
       const j0 = j.jobs[0];
-      parts.push(el('p', 'Ukai records in a small window of its own, muted, and small. Netflix and Disney+ allow only one playing video, ' +
-        'so leave any video you have open first. You press the Ukai icon once in that window.', { className: 'muted' }));
+      parts.push(el('p', 'Ukai records in a small window of its own, muted. Netflix and Disney+ allow only one playing video: ' +
+        'a Netflix video open in your tab is left for you first (its own back arrow). You press the Ukai icon once in that window.', { className: 'muted' }));
       const b = el('button', 'Record now');
       b.onclick = async () => {
         const H = self.SurasuraHosts;
@@ -97,9 +111,16 @@ async function initMining(tab, st) {
         }
         const open = H.watchTabs(await chrome.tabs.query({ url: ['*://*.netflix.com/*', '*://*.disneyplus.com/*'] }), ownIds);
         if (open.length) {
-          return say([el('h3', 'Mining'), el('p', 'You have a video open (' + open.length + ' tab' + (open.length > 1 ? 's' : '') +
-            '). Netflix lets only one play, so leave it first: go back from the player to the browse page, then press Record now again. ' +
-            'Ukai never touches your own tab.', { className: 'bad' }), b]);
+          // his press: Ukai presses the player's own back arrow in his tab (no reload), then goes on
+          b.disabled = true;
+          say([el('h3', 'Mining'), el('p', 'Leaving your video (the player\'s own back arrow)…')]);
+          const lv = await self.SurasuraLeave.leavePlayers(open, self.SurasuraLeave.chromeEnv(chrome, H));
+          b.disabled = false;
+          if (!lv.ok) {
+            return say([el('h3', 'Mining'), el('p', 'You have a video open (' + open.length + ' tab' + (open.length > 1 ? 's' : '') +
+              ') and Ukai could not leave it for you (' + lv.why + '). Netflix lets only one play, so go back from the player ' +
+              'to the browse page, then press Record now again.', { className: 'bad' }), b]);
+          }
         }
         const r = await chrome.runtime.sendMessage({ type: 'openOwn', url: j0.url });
         if (!r || r.error) return say([el('p', 'Could not open the window: ' + ((r && r.error) || 'no answer'), { className: 'bad' })]);

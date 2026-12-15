@@ -58,10 +58,11 @@ once.*
 Surasura queues an episode, picks its words and waits for one short video clip (picture + sound, webm) per line. The
 popup then shows "N episodes wait: M lines". What you do:
 
-1. **Leave any video you have open** (go back from the player to the browse page). Netflix and Disney+ play one video
-   at a time, so a second player would just spin. Ukai never uses or touches your own tab; the popup says so if a video
-   is still open.
-2. Press **Record now**. Ukai opens a small window **of its own** on the episode (muted, paused). **Click the Ukai icon
+1. Press **Record now**. Netflix and Disney+ play one video at a time, so a second player would just spin: if one of
+   your tabs still holds a Netflix player, Ukai presses the player's own back arrow there first (no reload: you are back
+   where you were in the menu), waits for the player to close, then goes on. That is the only time it touches your tab,
+   and only on your press. On Disney+, or when the arrow can't be found, the popup asks you to go back yourself.
+2. Ukai opens a small window **of its own** on the episode (muted, paused). **Click the Ukai icon
    in that window once**: Chrome only lets an extension capture a tab after you invoke the extension on that tab, and
    nothing fakes it. (Shortcut: **Alt+Shift+S**, changeable at `chrome://extensions/shortcuts`.)
 3. Press **Record N clips**. Ukai records each picked line **silently** (nothing is played to your speakers), walks
@@ -69,6 +70,13 @@ popup then shows "N episodes wait: M lines". What you do:
    **small**, and closes it when done. The popup can be closed; progress is in the popup when you reopen it
    ("episode 1 of 2: line 5 of 14"). **Stop** ends it; clips already sent stay, lines not done stay waiting.
    Don't start a video on Netflix while it runs.
+
+**Record by itself** *(an option in Ukai's settings, off by default)*: when episodes wait, Ukai opens its small window
+by itself on the first one, without taking the focus, and its page says what to do: **click the Ukai icon in that
+window once** (or Alt+Shift+S). That one click records every waiting episode, then the window closes. It never opens
+while one of your tabs holds a Netflix or Disney+ player; if you start a video while its window waits, the window closes,
+and a run that has started stops (its lines stay waiting). Close the window to skip: Ukai asks again after 30 minutes,
+then 2 hours, then every 8 hours, until a run records everything. A window nobody clicks closes after 10 minutes.
 
 <details>
 <summary>How a clip is recorded</summary>
@@ -97,11 +105,13 @@ popup then shows "N episodes wait: M lines". What you do:
 
 Netflix only delivers an episode's subtitle file when that episode's page plays. So the walk plays each episode of the
 season in **a window of Ukai's own**, muted, about 20–30 seconds each (roughly 10 minutes for 24 episodes), lets the
-player load the subtitles in the language you chose, and posts each one. It never uses or moves your own tab.
+player load the subtitles in the language you chose, and posts each one. It never walks your own tab (it only leaves its player for you, on your press).
 
 1. In an episode, press **Plan the whole season**. (Switch subtitles on once for the show so Netflix remembers the language.)
-2. Leave the video (back to the browse page): Netflix plays one video at a time.
-3. Open Ukai and press **Start the season walk**. Ukai's window opens, walks the episodes and closes. Progress and Stop are
+2. Netflix plays one video at a time, so Ukai leaves the video for you: it presses the player's own back arrow (no
+   reload) and shows **Start the season walk** in the same popup. If it can't, go back to the browse page yourself and
+   open Ukai again.
+3. Press **Start the season walk**. Ukai's window opens, walks the episodes and closes. Progress and Stop are
    in the popup; an episode without that language is reported and skipped.
 
 Not yet tried against a live account.

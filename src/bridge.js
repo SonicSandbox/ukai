@@ -22,6 +22,8 @@
       if (v) undoIsolate = self.SurasuraIsolate.isolate(document, v);
     },
     showUi: () => { if (undoIsolate) { undoIsolate(); undoIsolate = null; } },
+    // the site's own back control (Netflix only: Disney+ has none Ukai knows), on the learner's press only
+    leave: () => (site.leave ? site.leave() : { ok: false, why: 'Ukai knows no back control on this site' }),
     state: () => {
       const v = video();
       return {

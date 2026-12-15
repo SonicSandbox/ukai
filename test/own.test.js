@@ -35,7 +35,7 @@ function loadBackground() {
       get: async (id) => { did.push(['tabs.get', id]); return { id }; },
       onUpdated: { addListener: (f) => setImmediate(() => f(5, { status: 'complete' })), removeListener: () => {} },
     },
-    windows: { update: async (id, v) => { did.push(['windows.update', id, v]); } },
+    windows: { update: async (id, v) => { did.push(['windows.update', id, v]); }, onRemoved: { addListener: () => {} } },
     action: { setBadgeText: async (v) => { did.push(['action.setBadgeText', v.tabId]); } },
   };
   const ctx = {

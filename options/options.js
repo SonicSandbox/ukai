@@ -9,5 +9,11 @@ el('forget').onclick = async () => {
   el('msg').textContent = 'Disconnected here. (Surasura keeps its side until you press Forget Ukai there.)';
   show();
 };
+// Record by itself (off unless ticked). Ticking it again starts afresh: no back-off left from earlier windows.
+el('autoRecord').onchange = async () => {
+  await chrome.storage.local.set({ autoRecord: el('autoRecord').checked });
+  await chrome.storage.local.remove('autoBackoff');
+};
+chrome.storage.local.get('autoRecord').then((o) => { el('autoRecord').checked = !!o.autoRecord; });
 chrome.storage.onChanged.addListener((ch) => { if ('token' in ch) show(); }); // paired, or a 401 removed it
 show();

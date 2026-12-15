@@ -150,8 +150,26 @@
     return tr ? Array.from(tr.cues.values()).sort((a, b) => a[0] - b[0]) : null;
   }
 
+  // Record by itself: what to press, on the page of the window Ukai opened (the background sends it, and `null` to take
+  // it away once the press came). A bar of its own, outside the page's styles.
+  function notice(text) {
+    const old = document.getElementById('ukai-notice');
+    if (old) old.remove();
+    if (!text) return;
+    const host = document.createElement('div');
+    host.id = 'ukai-notice';
+    host.style.cssText = 'all:initial;position:fixed;top:0;left:0;right:0;z-index:2147483647';
+    const bar = document.createElement('div');
+    bar.textContent = text;
+    bar.style.cssText = 'margin:12px auto;max-width:720px;padding:12px 16px;border-radius:10px;background:#1a1203;' +
+      'color:#f5b73b;border:2px solid #f5b73b;font:600 15px/1.45 "Segoe UI",system-ui,sans-serif;text-align:center';
+    host.attachShadow({ mode: 'closed' }).appendChild(bar);
+    document.documentElement.appendChild(host);
+  }
+
   chrome.runtime.onMessage.addListener((m, _s, reply) => {
     if (m && m.type === 'getState') reply(state());
+    else if (m && m.type === 'notice') { notice(m.text); reply({ ok: true }); }
     else if (m && m.type === 'getCues') reply({ cues: cuesOf(m.key) });
     else if (m && m.type === 'player') { callPage(m.op, m.args).then(reply); return true; }
     else if (m && m.type === 'getMeta') { callPage('meta').then((r) => { if (r.error) log('meta not available:', r.error); reply({ meta: r.result || null, error: r.error || null }); }); return true; }
