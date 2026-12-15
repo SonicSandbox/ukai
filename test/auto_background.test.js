@@ -17,6 +17,8 @@ const JOB = {
 
 // his tab, on Netflix's browse page, and Record now pressed in it
 const HIS = (extra) => Object.assign({ id: 7, windowId: 1, url: 'https://www.netflix.com/browse' }, extra);
+// an address as Chrome shows it to Ukai (no `tabs` permission): only on its host permissions' sites
+const seen = (url) => (/^https:\/\/[^/]*(netflix|disneyplus)\.com\//.test(url || '') ? url : undefined);
 const RECORD_NOW = { type: 'startHere', kind: 'record', tabId: 7, streamId: 'sid', token: 'T', jobs: [JOB] };
 
 function store(init) {
@@ -89,7 +91,8 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
         }
         return tabs.filter((t) => t.windowId === q.windowId);
       },
-      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('No tab'); return Object.assign({ mutedInfo: { muted: false } }, t); },
+      // as Chrome without the `tabs` permission: a tab's address only on a site Ukai has host permission for
+      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('No tab'); return Object.assign({ mutedInfo: { muted: false } }, t, { url: seen(t.url) }); },
       remove: async (id) => { did.push(['tabs.remove', id]); tabs.splice(tabs.findIndex((t) => t.id === id), 1); },
       // a new address: the tab has it, and Chrome says so (the address, then the load complete)
       update: async (id, v) => {
@@ -97,7 +100,7 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
         const t = tabs.find((x) => x.id === id);
         if (t && v.url) {
           t.url = v.url;
-          setImmediate(() => { on.updated(id, { url: v.url }); setImmediate(() => on.updated(id, { status: 'complete' })); });
+          setImmediate(() => { on.updated(id, Object.assign({ status: 'loading' }, seen(v.url) ? { url: v.url } : {})); setImmediate(() => on.updated(id, { status: 'complete' })); });
         }
       },
       // the page's player answers ready (Record now's quiet-until-ready wait pauses it once)
@@ -416,7 +419,7 @@ test('Record now: one message, no window; the run starts at once in the tab he p
   assert.ok(!bg.did.some((d) => d[0] === 'windows.create'), 'a window opened');
   const start = bg.offscreen.got.find((m) => m.type === 'start');
   assert.deepStrictEqual([start.tabId, start.streamId, start.here, start.jobs.map((j) => j.job)], [7, 'sid', true, [2]]);
-  assert.deepStrictEqual(lent(bg), { tabId: 7, windowId: 1, home: 'https://www.netflix.com/browse', muted: false, ids: ['81000002'] });
+  assert.deepStrictEqual(lent(bg), { tabId: 7, home: 'https://www.netflix.com/browse', muted: false, ids: ['81000002'] });
   assert.ok(!bg.did.some((d) => d[0] === 'tabs.update'), 'his tab was changed before the recorder took it');
 });
 
@@ -510,6 +513,61 @@ test('an episode that did not open and his tab is off Netflix now: his move, the
   await bg.send({ type: 'settled', tabId: 7, ok: false });
   await settle();
   assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)']);
+});
+
+test('he goes to a site Ukai can\'t see (Chrome gives no address): his move, the run stops, and he is never navigated back', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  await opensEpisode(bg);
+  bg.tabs[0].url = 'https://mail.example.org/inbox';
+  bg.on.updated(7, { status: 'loading' }); // as Chrome: no url in the change for a site without host permission
+  await settle();
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)']);
+  // the walk's next episode is refused, not opened in his tab
+  assert.strictEqual((await bg.send({ type: 'navigate', tabId: 7, url: JOB.url })).ok, false);
+  bg.did.length = 0;
+  await bg.send({ type: 'runEnded', tabId: 7 });
+  assert.ok(!bg.did.some((d) => d[0] === 'tabs.update' && d[2].url), 'navigated back: ' + JSON.stringify(bg.did));
+});
+
+test('he goes to his mail while an episode opens: his move at once (the site\'s own redirects stay on the site)', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  await bg.send({ type: 'navigate', tabId: 7, url: JOB.url });
+  await settle();
+  bg.tabs[0].url = 'https://mail.example.org/';
+  bg.on.updated(7, { status: 'loading' });
+  await settle();
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)']);
+});
+
+test('the walk asks to open an episode while his tab is off the sites (a move not heard): refused, his leave', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  bg.tabs[0].url = 'https://mail.example.org/';
+  assert.strictEqual((await bg.send({ type: 'navigate', tabId: 7, url: JOB.url })).ok, false);
+  assert.strictEqual(bg.tabs[0].url, 'https://mail.example.org/');
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)']);
+});
+
+test('Record now pressed in two windows at once: the second is refused and the first run keeps its tab', async () => {
+  let started;
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS(), HIS({ id: 9, windowId: 3 })], slowStart: new Promise((r) => { started = r; }) });
+  const a = bg.send(RECORD_NOW);
+  await settle();
+  const b = await bg.send(Object.assign({}, RECORD_NOW, { tabId: 9 }));
+  assert.strictEqual(b.ok, false);
+  started();
+  assert.deepStrictEqual(await a, { ok: true });
+  assert.strictEqual(lent(bg).tabId, 7);
+});
+
+test('the browser starts again: no run is left holding a tab', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  bg.on.startup();
+  await settle();
+  assert.strictEqual(lent(bg), undefined);
 });
 
 test('he closes that tab: the run stops ("the tab was closed"); another tab closing changes nothing', async () => {

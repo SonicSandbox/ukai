@@ -97,7 +97,8 @@ async function init() {
     $('seasonBtn').hidden = false;
     $('seasonBtn').textContent = `📺 Whole season (${meta.episodes.length}) · β`;
     $('seasonBtn').dataset.hint = `Experimental, one press: this tab collects all ${meta.episodes.length} episodes' subtitles, muted ` +
-      `(about ${Math.ceil(meta.episodes.length * 25 / 60)} min), then comes back here. ` + SEASON_HERE;
+      `(about ${Math.ceil(meta.episodes.length * 25 / 60)} min), then comes back here. Leave it open and don't click in it; ` +
+      'other tabs and windows are fine.';
     $('seasonBtn').onclick = () => startSeason(meta);
   }
   if (!i.title) say('⚠ No title from the player yet: check it', '', 'Move the mouse over the video and the player shows it.');

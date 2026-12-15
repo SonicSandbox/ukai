@@ -221,19 +221,26 @@ async function waitsForClick(tabId) {
 }
 
 // Record now and the season walk run in the tab he pressed in: `lent` (session storage) is that tab while the run lasts,
-// {tabId, windowId, home, muted, ids, left?}: the address to bring him back to, its mute as he had it, the episodes the
+// {tabId, home, muted, ids, left?}: the address to bring him back to, its mute as he had it, the episodes the
 // run may show. Only on his press: the popup's getMediaStreamId for that tab is Chrome's leave to record it.
 async function startHere(m) {
   let tab;
   try { tab = await chrome.tabs.get(m.tabId); } catch (e) { return { ok: false, why: 'That tab is gone.' }; }
   // his tab is navigated through the episodes: only one already on one of Ukai's sites (never his mail, say)
   if (!H.isSiteUrl(tab.url, H.siteHosts(chrome.runtime.getManifest()))) return { ok: false, why: 'Open Ukai on a Netflix or Disney+ tab.' };
+  // one start at a time (two popups pressed at once), and never over a run already on
+  if (lending) return { ok: false, why: 'Ukai is already starting. Wait a moment.' };
   const st = await offStatus();
   if (st && st.state === 'running') return { ok: false, why: 'Ukai is already recording. Stop that first.' };
+  lending = true;
+  try { return await lend(tab, m); } finally { lending = false; }
+}
+let lending = false;
+async function lend(tab, m) {
   const season = m.kind === 'season';
   const ids = (season ? (m.episodes || []).map((e) => e.id) : (m.jobs || []).map((j) => j.video_id)).map(String).filter(Boolean);
   return autoGiveWay(async () => {
-    await chrome.storage.session.set({ lent: { tabId: tab.id, windowId: tab.windowId, home: tab.url, muted: !!(tab.mutedInfo && tab.mutedInfo.muted), ids } });
+    await chrome.storage.session.set({ lent: { tabId: tab.id, home: tab.url, muted: !!(tab.mutedInfo && tab.mutedInfo.muted), ids } });
     await ensureOffscreen();
     const fwd = season ? { episodes: m.episodes, language: m.language } : { jobs: m.jobs, here: true };
     const r = await chrome.runtime.sendMessage(Object.assign({ to: 'offscreen', type: season ? 'startSeason' : 'start', tabId: tab.id, streamId: m.streamId, token: m.token }, fwd)).catch((e) => ({ ok: false, why: String((e && e.message) || e) }));
@@ -263,12 +270,15 @@ async function leaveLent(tabId, why) {
 }
 
 // While the run opens an episode (Ukai's own navigation, until the walk says the opening is over) the address may change
-// by itself: the site's redirects. Any other change in his tab is his.
+// by itself: the site's redirects, on the site. Any other change in his tab is his. Ukai has no `tabs` permission: on a
+// site it has no host permission for (his mail), Chrome gives no address at all, so a missing one is his move too.
 const opening = new Set();
 async function lentMoved(tabId, url) {
-  if (opening.has(tabId)) return;
   const lent = await getLent();
-  if (!lent || lent.tabId !== tabId || lent.left || onRunPage(url, lent.ids)) return;
+  if (!lent || lent.tabId !== tabId || lent.left) return;
+  const u = url || ((await chrome.tabs.get(tabId).catch(() => null)) || {}).url;
+  const site = !!u && H.isSiteUrl(u, H.siteHosts(chrome.runtime.getManifest()));
+  if (opening.has(tabId) ? site : site && onRunPage(u, lent.ids)) return;
   await leaveLent(tabId, 'stopped (you left the tab)');
 }
 
@@ -287,7 +297,8 @@ async function runEnded(tabId) {
   await chrome.storage.session.remove('lent');
   let tab;
   try { tab = await chrome.tabs.get(tabId); } catch (e) { return; } // closed
-  if (!lent.left && tab.url !== lent.home && H.isSiteUrl(lent.home, H.siteHosts(chrome.runtime.getManifest()))) {
+  // no address (a site Ukai can't see: he went there) or he left: never pulled back
+  if (!lent.left && tab.url && tab.url !== lent.home && H.isSiteUrl(lent.home, H.siteHosts(chrome.runtime.getManifest()))) {
     await chrome.tabs.update(tabId, { url: lent.home }).catch(() => {});
     await loadComplete(tabId, 60000);
     if (H.isWatchUrl(lent.home)) await quietUntilReady(tabId); // an episode page plays by itself: paused before its sound comes back
@@ -379,6 +390,15 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         // only to this extension's own site hosts (the address may come from Surasura or a page)
         if (!H.isSiteUrl(m.url, H.siteHosts(chrome.runtime.getManifest()))) return { error: 'not an allowed site address' };
         if (!(await isOwn(m.tabId))) return NOT_OWN;
+        const lent = await getLent();
+        if (lent && lent.tabId === m.tabId) {
+          // his tab off Ukai's sites (or out of Ukai's sight): he went elsewhere; it is never navigated back
+          const t = await chrome.tabs.get(m.tabId).catch(() => null);
+          if (!t || !H.isSiteUrl(t.url, H.siteHosts(chrome.runtime.getManifest()))) {
+            await leaveLent(m.tabId, 'stopped (you left the tab)');
+            return NOT_OWN;
+          }
+        }
         opening.add(m.tabId); // until the walk's `settled`: the site's redirects are not his
         await chrome.tabs.update(m.tabId, { url: m.url });
         await loadComplete(m.tabId, 60000);
@@ -442,9 +462,8 @@ chrome.alarms.onAlarm.addListener((a) => {
 // move in the tab a run is using stops that run. No filter argument: Chrome's tabs.onUpdated takes none and throws
 // ("This event does not support filters"), which stopped this whole worker from loading. The address is checked here.
 chrome.tabs.onUpdated.addListener((id, info) => {
-  if (!info.url) return;
-  if (H.isWatchUrl(info.url)) autoTick();
-  lentMoved(id, info.url).catch(() => {});
+  if (info.url && H.isWatchUrl(info.url)) autoTick();
+  if (info.url || info.status === 'loading') lentMoved(id, info.url).catch(() => {}); // no url: a site Ukai can't see
 });
 chrome.tabs.onRemoved.addListener((id) => { leaveLent(id, 'stopped (the tab was closed)').catch(() => {}); });
 // Surasura's Settings turning Record by itself on (hello's `auto_record`, src/delivery.js) starts afresh, as ticking
@@ -460,4 +479,7 @@ chrome.windows.onRemoved.addListener((windowId) => autoSerial(async () => {
   const next = await A.windowGone(autoEnv, windowId, await autoEnv.result());
   if (next) globalThis.UKAI_DEBUG && console.log('[surasura] record by itself: window gone, next look after', new Date(next.nextAt).toLocaleTimeString());
 }).catch(() => {}));
-chrome.runtime.onStartup.addListener(() => { flushOnce().catch(() => {}); });
+chrome.runtime.onStartup.addListener(() => {
+  flushOnce().catch(() => {});
+  chrome.storage.session.remove('lent').catch(() => {}); // a run never outlives the browser
+});

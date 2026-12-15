@@ -389,9 +389,36 @@ test('an episode that won\'t open the 3rd time across runs (removed, another reg
   const { r, w, forgot } = await run();
   assert.deepStrictEqual(JSON.parse(JSON.stringify(r.results[0])), { job: 1, status: 'done', recorded: 0,
     failed: [{ n: 0, why: 'couldn\'t open the episode (tried 3 times)' }, { n: 1, why: 'couldn\'t open the episode (tried 3 times)' }] });
-  assert.deepStrictEqual(w.done.map((d) => d.job), [1, 2]);
-  assert.deepStrictEqual(forgot, [1, 2], 'given up: its count goes; the good open forgets job 2\'s');
+  assert.deepStrictEqual(w.done.map((d) => d.job), [2, 1], 'counted once the run got to its end');
+  assert.deepStrictEqual(forgot, [2, 1], 'the good open forgets job 2\'s; given up, job 1\'s count goes');
   assert.deepStrictEqual(counts, {});
+});
+
+test('every episode fails to open in a run (Netflix\'s profile or sign-in page): nothing counted against them', async () => {
+  const counted = [];
+  const w = world();
+  w.env.api.openFailed = async (jb) => { counted.push(jb.job); return 9; };
+  w.env.navigate = async () => { w.url = 'https://x/profiles'; w.t = 0; };
+  w.url = 'https://x/browse';
+  const r = await W.runBatch([job(1, [[0, 10, 12]]), job(2, [[0, 10, 12]], { video_id: 'V2', url: 'https://x/watch/V2' })], w.env);
+  assert.deepStrictEqual(r.results.map((x) => x.status), ['stuck', 'stuck']);
+  assert.deepStrictEqual(counted, []);
+  assert.strictEqual(w.done.length, 0);
+});
+
+test('the done after a Stop is the quick one (a few seconds of tries); the normal done stays cut short by a Stop', async () => {
+  const w = world({ stopAfter: 1 });
+  const quick = [];
+  w.env.api.postDone = async (jb, failed, q) => { quick.push(!!q); return true; };
+  await W.runBatch([job(1, [[0, 10, 12], [1, 20, 22]])], w.env);
+  assert.deepStrictEqual(quick, [true]);
+  // Stop pressed while the last done waited on a busy Surasura: one quick done more, so the cards still come
+  const w2 = world();
+  const calls = [];
+  w2.env.api.postDone = async (jb, failed, q) => { calls.push(!!q); if (!q) { w2.stopAfter = 0; return false; } return true; };
+  const r2 = await W.runBatch([job(1, [[0, 10, 12]])], w2.env);
+  assert.deepStrictEqual(calls, [false, true]);
+  assert.strictEqual(r2.status, 'stopped');
 });
 
 test('an episode that opens resets its count: one bad evening never adds up to giving it up', async () => {

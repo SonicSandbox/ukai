@@ -73,7 +73,7 @@
       for (let i = 0; i < n; i++) {
         const ep = opts.episodes[i];
         if (env.shouldStop()) throw STOP;
-        if (env.tabAlive && !(await env.tabAlive())) { status = 'ended'; message = 'Ukai\'s window was closed, so the season walk stopped.'; break; }
+        if (env.tabAlive && !(await env.tabAlive())) { status = 'ended'; message = 'The tab was closed, so the season walk stopped.'; break; }
         env.onProgress({ kind: 'season', i: i + 1, n, title: ep.title || 'episode ' + ep.seq, done: results.filter((r) => r.ok).length });
         try {
           const found = await loadEpisode(ep, opts, env, (attempt) => env.onProgress({

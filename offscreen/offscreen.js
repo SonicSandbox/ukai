@@ -19,11 +19,13 @@ const capture = (streamId) => navigator.mediaDevices.getUserMedia({
   video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxWidth: 1280, maxHeight: 720, maxFrameRate: 30 } },
 });
 
+const until = (ms) => { const end = Date.now() + ms; return () => Date.now() > end; };
+
 // the capture is live: the tab may sound (only into the capture); the capture ending by itself (the tab closed): the tab
 // is muted again at once
 async function holding(m, stream) {
   stream.getTracks().forEach((t) => { t.onended = () => relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {}); });
-  await relay({ type: 'captureLive', tabId: m.tabId, windowId: m.windowId });
+  await relay({ type: 'captureLive', tabId: m.tabId });
 }
 
 // the run is over: the tab muted first (once the tracks stop its sound would come back to the speakers), then let go
@@ -115,7 +117,8 @@ async function startBatch(m) {
       recorder,
       api: {
         postClip: (job, n, blob, s, e) => D.postClip(m.token, job.job, n, blob, s, e, fetch, undefined, () => stopFlag),
-        postDone: (job, failed) => D.postDone(m.token, job.job, failed, fetch, undefined, () => false, job.rev),
+        // a Stop cuts the done's busy retries; the done after a Stop (`quick`) tries about 15 s, then leaves the lines waiting
+        postDone: (job, failed, quick) => D.postDone(m.token, job.job, failed, fetch, undefined, quick ? until(15000) : () => stopFlag, job.rev),
         openFailed: async (job) => ((await relay({ type: 'openFailed', job: job.job })) || {}).count || 0,
         opened: (job) => relay({ type: 'openOk', job: job.job }),
       },

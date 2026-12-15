@@ -36,7 +36,7 @@ function loadBackground(lent) {
     tabs: {
       update: async (id, v) => { did.push(['tabs.update', id, v]); },
       sendMessage: async (id, m) => { did.push(['tabs.sendMessage', id, m.op]); return { result: { ok: true } }; },
-      get: async (id) => { did.push(['tabs.get', id]); return { id }; },
+      get: async (id) => { did.push(['tabs.get', id]); return { id, url: 'https://www.netflix.com/watch/81234567' }; },
       onUpdated: { addListener: (f) => setImmediate(() => { f(5, { status: 'complete' }); f(7, { status: 'complete' }); }), removeListener: () => {} },
       onRemoved: { addListener: () => {} },
     },

@@ -166,16 +166,18 @@ async function initMining(tab, st) {
       const b = el('button', 'Record now');
       b.onclick = async () => {
         // a job's address comes from Surasura: only ever open it on one of this extension's own sites
+        // why it did not start stays at the top of the box (`startErr`), through the box's redraws, until the next press
+        const refuse = (words, why) => { startErr = [words, why]; shown = null; return render(); };
         const bad = j.jobs.find((x) => !H.isSiteUrl(x.url, H.siteHosts(chrome.runtime.getManifest())));
-        if (bad) return say([Q.line('✗ Not recorded: not a site Ukai works on', `Surasura sent an address that is not one of the sites Ukai works on (${bad.title}).`, 'bad')]);
+        if (bad) return refuse('✗ Not recorded: not a site Ukai works on', `Surasura sent an address that is not one of the sites Ukai works on (${bad.title}).`);
         // Netflix and Disney+ play one video at a time: a video in another of his tabs would stop this one
         const other = H.watchTabs(await chrome.tabs.query({ url: ['*://*.netflix.com/*', '*://*.disneyplus.com/*'] }), ownIds.concat([tab.id]));
-        if (other.length) {
-          return say([Q.line('⚠ Close the video in your other tab first', 'Netflix and Disney+ play one video at a time. Ukai records here, in this tab.', 'bad'), b]);
-        }
+        if (other.length) return refuse('⚠ Close the video in your other tab first', 'Netflix and Disney+ play one video at a time. Ukai records here, in this tab.');
         b.disabled = true;
         say([Q.line(`🎬 Recording ${plural(j.jobs.length, 'episode')}…`)]);
-        await start(j.jobs.slice(), token);
+        // the episode on this page first (no walk away from it and back), then the rest as Surasura lists them
+        const mine = st && j.jobs.find((x) => x.site === st.site && x.video_id === st.videoId);
+        await start(A.order(j.jobs, mine ? mine.job : undefined), token);
       };
       parts.push(b);
     }

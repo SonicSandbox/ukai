@@ -83,7 +83,7 @@ new lines. Without `rev` Surasura closes the job only once every line has a clip
 
 Ukai posts `done` in two more cases (no change to the call): after a **Stop** (or the tab gone) once it sent at least
 one clip of the episode, with every line not recorded in `failed` as `"stopped"` (or `"stopped (you left the tab)"`,
-`"stopped (the tab was closed)"`), so the cards come from the clips that arrived; and for an episode that **would not
+`"stopped (the tab was closed)"`, `"stopped (a video started in another tab)"`), so the cards come from the clips that arrived; and for an episode that **would not
 open 3 times** across runs, with every line `"couldn't open the episode (tried 3 times)"`. A Stop before any clip of an
 episode posts nothing: its lines stay listed.
 

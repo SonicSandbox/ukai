@@ -179,11 +179,11 @@ test('season walk in Ukai\'s own window: without a startId it does not navigate 
   assert.strictEqual(w.navs.filter((u) => u.endsWith('/101')).length, 0);
 });
 
-test('season walk: the window being closed is a stop, not 1 minute of failure per episode', async () => {
+test('season walk: the tab being closed is a stop, not 1 minute of failure per episode', async () => {
   const w = world({ closeAfterPosts: 1 });
   const r = await S.walkSeason({ episodes: eps, language: 'ja' }, w.env);
   assert.strictEqual(r.status, 'ended');
-  assert.match(r.message, /window was closed/);
+  assert.match(r.message, /tab was closed/);
   assert.strictEqual(w.posts.length, 1);
   assert.strictEqual(r.results.length, 1, 'no failed rows for the episodes it never reached');
   assert.ok(w.clock < 60000, 'did not wait: ' + w.clock);

@@ -6,10 +6,11 @@
 //              playVideo()? -> {ok} | {error}  (the <video> element's own play(), the last try when the site's play does nothing)}
 //   recorder: {start() -> Promise, stop() -> Promise<{size}>}      (one clip at a time)
 //   api:      {postClip(job, n, blob, start, end) -> 'ok'|'gone'|'toolarge'|'abort',
-//              postDone(job, failed) -> bool   (never cut short by a Stop: the done after a Stop is what makes the cards),
+//              postDone(job, failed, quick) -> bool   (a Stop cuts its retries short; `quick`: the done after a Stop, a
+//              few seconds of tries, never cut by the Stop itself),
 //              openFailed(job)? -> the episode's failed opens so far, this one counted, across runs,
 //              opened(job)? (its count goes)}
-//   (postClip -> 'abort' while env.shouldStop() counts as a Stop)
+//   (postClip / postDone -> 'abort' / false while env.shouldStop() count as a Stop)
 //   navigate(url), settled(ok)? (an episode's opening is over), streamAlive() -> bool, sleep(ms), now() -> ms,
 //   shouldStop() -> bool, stopWhy()? -> the words a Stop gives the lines it leaves ('stopped' when none), onProgress(p)
 // }
@@ -131,7 +132,7 @@
     }
   }
 
-  const postDoneSafe = (env, job, failed) => Promise.resolve().then(() => env.api.postDone(job, failed)).catch(() => false);
+  const postDoneSafe = (env, job, failed, quick) => Promise.resolve().then(() => env.api.postDone(job, failed, quick)).catch(() => false);
 
   async function tryLine(job, line, env) {
     try {
@@ -200,10 +201,14 @@
       const why = (env.stopWhy && env.stopWhy()) || 'stopped';
       const named = new Set(failed.map((f) => f.n));
       const rest = lines.filter((l) => !got.has(l.n) && !named.has(l.n)).map((l) => ({ n: l.n, why }));
-      const posted = await postDoneSafe(env, job, failed.concat(rest));
+      const posted = await postDoneSafe(env, job, failed.concat(rest), true);
       return Object.assign({ status, recorded, failed }, posted ? { closed: rest.length } : {});
     }
-    if (!(await env.api.postDone(job, failed))) return { status: env.shouldStop() ? 'stopped' : 'aborted', recorded, failed };
+    if (!(await env.api.postDone(job, failed))) {
+      if (!env.shouldStop()) return { status: 'aborted', recorded, failed };
+      await postDoneSafe(env, job, failed, true); // Stop pressed while the done waited on a busy Surasura: once more, briefly
+      return { status: 'stopped', recorded, failed };
+    }
     return { status: 'done', recorded, failed };
   }
 
@@ -267,8 +272,27 @@
     return runJobs(jobs, env);
   }
 
+  // An episode that would not open, counted across runs, once the run got to its end: only when another episode opened
+  // in it (or it was the only one), as a screen that stops every episode (Netflix's profile, sign-in or household
+  // page) is not the episodes' fault. The OPEN_TRIES-th time (removed from the site, another region): `done` with every
+  // line failed, so it is not tried for good.
+  async function closeUnopened(jobs, results, unopened, openedAny, env) {
+    if (!env.api.openFailed || !(openedAny || jobs.length === 1)) return;
+    for (const k of unopened) {
+      const job = jobs.find((x) => x.job === results[k].job);
+      const tries = await Promise.resolve().then(() => env.api.openFailed(job)).catch(() => 0);
+      if (tries < OPEN_TRIES) continue;
+      const failed = job.lines.map((l) => ({ n: l.n, why: CANT_OPEN }));
+      if (!(await postDoneSafe(env, job, failed))) continue;
+      if (env.api.opened) await Promise.resolve().then(() => env.api.opened(job)).catch(() => {});
+      results[k] = { job: job.job, status: 'done', recorded: 0, failed };
+    }
+  }
+
   async function runJobs(jobs, env) {
     const results = [];
+    const unopened = [];
+    let openedAny = false;
     for (let j = 0; j < jobs.length; j++) {
       const job = jobs[j];
       const prog = { jobIndex: j + 1, jobs: jobs.length, title: job.title };
@@ -280,20 +304,12 @@
       if (!o.ok) {
         if (o.fatal) return { status: 'needs-click', results, message: `${o.why}. Press Record now again to go on with "${job.title}".` };
         // the episode would not open (a profile or "still watching" screen, a slow player): its lines stay waiting for
-        // the next run, never reported failed; the next episode may open. The OPEN_TRIES-th time across runs (removed
-        // from the site, another region): `done` with every line failed, so it is not tried for good.
-        const tries = env.api.openFailed ? await Promise.resolve().then(() => env.api.openFailed(job)).catch(() => 0) : 0;
-        if (tries >= OPEN_TRIES) {
-          const failed = job.lines.map((l) => ({ n: l.n, why: CANT_OPEN }));
-          if (await postDoneSafe(env, job, failed)) {
-            if (env.api.opened) await Promise.resolve().then(() => env.api.opened(job)).catch(() => {});
-            results.push({ job: job.job, status: 'done', recorded: 0, failed });
-            continue;
-          }
-        }
+        // the next run, never reported failed; the next episode may open (counted at the end: closeUnopened)
         results.push({ job: job.job, status: 'stuck', recorded: 0, failed: [], left: job.lines.length, why: o.why });
+        unopened.push(results.length - 1);
         continue;
       }
+      openedAny = true;
       if (env.api.opened) await Promise.resolve().then(() => env.api.opened(job)).catch(() => {});
       const r = await walkJob(job, env, prog);
       if (r.status !== 'ended') await goBack(env, o.was);
@@ -302,6 +318,7 @@
       if (r.status === 'stuck') continue; // its lines wait at Surasura; the next episode may play
       if (r.status !== 'done') return { status: r.status, results };
     }
+    await closeUnopened(jobs, results, unopened, openedAny, env);
     return { status: 'done', results };
   }
 

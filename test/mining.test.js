@@ -97,6 +97,10 @@ test('Record now while a video plays in another of his tabs: not started, and it
   await settle();
   assert.ok(!b.sent.some((m) => m.type === 'startHere'));
   assert.strictEqual(words(b.box.children[0]), '⚠ Close the video in your other tab first');
+  await b.api.refresh(); // the popup's next look (every 2 s) keeps it, and the button to try again
+  await settle();
+  assert.strictEqual(words(b.box.children[0]), '⚠ Close the video in your other tab first');
+  assert.deepStrictEqual(buttons(b.box).map((x) => x.textContent), ['Record now']);
   // a player in this very tab is fine: the run uses it
   const b2 = await openBox({ tab: Object.assign({}, his, { url: 'https://www.netflix.com/watch/80000001' }), tabs: [Object.assign({}, his, { url: 'https://www.netflix.com/watch/80000001' })] });
   await buttons(b2.box)[0].onclick();
