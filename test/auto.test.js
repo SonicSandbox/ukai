@@ -31,6 +31,7 @@ function world(opts = {}) {
     jobs: async (token) => { w.did.push(['jobs', token]); assert.strictEqual(w.held, 0, 'Surasura asked under the lock'); return opts.jobsAnswer || { status: 'ok', jobs: opts.jobs || [job(2), job(3)] }; },
     players: async () => players(),
     busy: async () => (typeof opts.busy === 'function' ? opts.busy(w) : !!opts.busy),
+    running: async () => (typeof opts.running === 'function' ? opts.running(w) : opts.running !== false),
     open: async (url) => {
       w.did.push(['open', url]);
       if (opts.refuse) return { error: 'not an allowed site address' };
@@ -191,6 +192,23 @@ test('the run finished and closed its window while nobody heard it: the next loo
   w.windows.clear();
   assert.strictEqual(await A.tick(w.env), 'gone');
   assert.strictEqual(w.store.autoBackoff.misses, 0);
+});
+
+test('a run marked started whose recorder no longer runs (its window\'s close was lost): cleared, never "running" for good', async () => {
+  // e.g. the run ended but its closeWindow never came, or Ukai was reloaded under it: `auto` must not stay "started"
+  let recording = true;
+  const w = world({ running: () => recording, result: { status: 'stopped' } });
+  await A.tick(w.env);
+  w.store.auto.started = true;
+  assert.strictEqual(await A.tick(w.env), 'running');
+  recording = false;
+  assert.strictEqual(await A.tick(w.env), 'ended');
+  assert.deepStrictEqual(w.did.slice(-1), [['close', 50, 90]]);
+  assert.strictEqual(w.store.auto, undefined);
+  assert.strictEqual(w.store.autoBackoff.misses, 1); // cut short: a miss, as any run not done
+  // the next look starts afresh (later, after the back-off), never stuck on the old window
+  w.clock = w.store.autoBackoff.nextAt;
+  assert.strictEqual(await A.tick(w.env), 'opened');
 });
 
 test('a window closed while nobody heard it: forgotten, and counted as a miss', async () => {

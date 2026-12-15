@@ -48,7 +48,8 @@ function initPair() {
   async function start() {
     note = null;
     await chrome.storage.session.remove('pairResult');
-    const r = await chrome.runtime.sendMessage({ type: 'pair' }).catch(() => null);
+    // bounded: a background that failed to load answers nothing, and Connect would wait for good
+    const r = await self.SurasuraDelivery.bounded(chrome.runtime.sendMessage({ type: 'pair' }), 20000).catch(() => null);
     if (!r || r.status !== 'asked') note = askWords(r || {});
     draw();
   }

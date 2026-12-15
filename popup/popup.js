@@ -13,6 +13,14 @@ const WORDS = {
 // false once the extension is reloaded or removed under an open popup (its calls would throw "context invalidated")
 const alive = () => { try { return !!(chrome.runtime && chrome.runtime.id); } catch (e) { return false; } };
 
+// A message to Ukai's background, given up after `ms`: a background that failed to load answers nothing at all, and a
+// button waiting on it would stay pressed for good. -> its answer, or a rejection with words to show.
+const RELOAD = 'If this stays, open chrome://extensions, press Reload on Ukai\'s card, and look at its Errors button.';
+function toBackground(msg, ms) {
+  return D.bounded(chrome.runtime.sendMessage(msg), ms, `Ukai's background did not answer in ${Math.round(ms / 1000)} s`);
+}
+const bgWhy = (e) => String((e && e.message) || e) + '. ' + RELOAD;
+
 function say(text, cls) {
   const m = $('msg');
   m.hidden = false;
@@ -27,8 +35,12 @@ async function init() {
   (async function queueLoop() { // the queue's line follows the background while the popup is open
     if (!alive()) return; // the extension was reloaded under this popup: nothing left to ask
     try {
-      const s = await chrome.runtime.sendMessage({ type: 'status' }).catch(() => null);
-      $('queue').textContent = s && s.queued ? `${s.queued} subtitle(s) waiting for Surasura.` : '';
+      let s = null, why = null;
+      try { s = await toBackground({ type: 'status' }, 20000); } catch (e) { why = e; }
+      // the background not answering is said, never left as a popup where nothing reacts
+      $('queue').className = why ? 'bad' : 'muted';
+      $('queue').textContent = why ? bgWhy(why)
+        : s && s.queued ? `${s.queued} subtitle(s) waiting for Surasura.` : '';
     } catch (e) { /* the next look tries again */ }
     setTimeout(queueLoop, 2000);
   })();
@@ -106,7 +118,14 @@ async function send() {
     const payload = D.buildPayload(st, track, cues, {
       title: $('title').value, show: $('show').value, season: $('season').value, episode: $('episode').value,
     }, cv && cv.cover);
-    const r = await chrome.runtime.sendMessage({ type: 'send', payload });
+    // Surasura may take a while on a long subtitle; a minute with no answer at all is said, and the button comes back.
+    // Not "reload": the send may still land (the line below says so when the background itself is gone).
+    let r;
+    try { r = await toBackground({ type: 'send', payload }, 60000); } catch (e) {
+      say('No answer in a minute (' + ((e && e.message) || e) + '). It may still arrive: look in Surasura\'s library before sending again.', 'bad');
+      $('send').disabled = false;
+      return;
+    }
     if (r.status === 'rejected') say('Surasura did not accept it: ' + r.why, 'bad');
     else if (r.status === 'error') say('Something went wrong: ' + r.why, 'bad');
     else if (r.status === 'badtoken' && !r.queueFull) {

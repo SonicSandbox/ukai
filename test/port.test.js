@@ -168,3 +168,26 @@ test('fetchRetry giving up forgets the kept port (a clip that never gets an answ
   assert.strictEqual(data.port, undefined);
   assert.ok(slept.length > 0, 'it gave up without trying again');
 });
+
+test('Surasura too slow to list its jobs: "busy" after the bound, never a wait for good (the mining box goes on)', async () => {
+  freshChrome();
+  let aborted = false;
+  const f = fakeNet({
+    27631: (url, opts) => (url.endsWith('/v1/hello') ? answer(200, { app: 'surasura', contract: 3 })
+      : new Promise(() => { if (opts && opts.signal) opts.signal.addEventListener('abort', () => { aborted = true; }); })),
+  });
+  assert.deepStrictEqual(await D.getJobs('t', f, 50), { status: 'busy' });
+  assert.ok(aborted, 'the request is aborted, not left open');
+});
+
+test('bounded: the answer when it comes, words when it does not', async () => {
+  assert.strictEqual(await D.bounded(Promise.resolve(3), 50, 'x'), 3);
+  await assert.rejects(D.bounded(new Promise(() => {}), 20, 'Ukai\'s background did not answer'), /background did not answer/);
+});
+
+test('the popup never waits on Ukai\'s background without a bound (a background that failed to load answers nothing)', () => {
+  for (const f of ['popup/popup.js', 'popup/mining.js', 'popup/season.js', 'popup/pair.js', 'popup/probe.js']) {
+    const s = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert.ok(!/await\s+chrome\.runtime\.sendMessage/.test(s), f + ' awaits chrome.runtime.sendMessage with no bound');
+  }
+});

@@ -23,7 +23,8 @@ async function initMining(tab, st) {
 
   let note = null; // what to do next, kept on screen (the box is drawn again every few seconds)
 
-  const offStatus = () => chrome.runtime.sendMessage({ to: 'offscreen', type: 'status' }).catch(() => null);
+  // the recorder answers at once when it is there; never waited on for good (the box would never be drawn)
+  const offStatus = () => D.bounded(chrome.runtime.sendMessage({ to: 'offscreen', type: 'status' }), 5000).catch(() => null);
 
   // -> the ms until the next look (it keeps looking while the popup is open: nothing needs opening again)
   async function render() {
@@ -46,10 +47,15 @@ async function initMining(tab, st) {
     } catch (e) {
       return say([el('p', 'Could not start capturing this tab: ' + e.message, { className: 'bad' })]);
     }
-    const r = await chrome.runtime.sendMessage({
-      type: 'startBatch', tabId: tab.id, streamId, token, jobs: order,
-      windowId: tab.windowId, // Ukai's own window: closed afterwards
-    });
+    let r;
+    try {
+      r = await toBackground({
+        type: 'startBatch', tabId: tab.id, streamId, token, jobs: order,
+        windowId: tab.windowId, // Ukai's own window: closed afterwards
+      }, 20000);
+    } catch (e) {
+      return say([el('p', 'Could not start: ' + bgWhy(e), { className: 'bad' })]);
+    }
     if (!r || !r.ok) return say([el('p', 'Could not start: ' + ((r && r.why) || 'no answer'), { className: 'bad' })]);
     shown = null;
     render();
@@ -122,7 +128,10 @@ async function initMining(tab, st) {
               'to the browse page, then press Record now again.', { className: 'bad' }), b]);
           }
         }
-        const r = await chrome.runtime.sendMessage({ type: 'openOwn', url: j0.url });
+        let r;
+        try { r = await toBackground({ type: 'openOwn', url: j0.url }, 20000); } catch (e) {
+          return say([el('p', 'Could not open the window: ' + bgWhy(e), { className: 'bad' })]);
+        }
         if (!r || r.error) return say([el('p', 'Could not open the window: ' + ((r && r.error) || 'no answer'), { className: 'bad' })]);
         note = 'Ukai opened its own window. Go to that window and click the Ukai icon THERE (one press), then press "Record N clips".';
         shown = null;
@@ -142,7 +151,7 @@ async function initMining(tab, st) {
     if (shown === 'running' && line) { line.textContent = text; return; }
     line = el('p', text);
     const stop = el('button', 'Stop');
-    stop.onclick = () => { chrome.runtime.sendMessage({ to: 'offscreen', type: 'stop' }); stop.disabled = true; };
+    stop.onclick = () => { chrome.runtime.sendMessage({ to: 'offscreen', type: 'stop' }).catch(() => {}); stop.disabled = true; };
     say([el('h3', season ? 'Season walk' : 'Mining'), line,
       el('p', season ? 'Keep this tab open. You can close this popup.' : 'Ukai\'s own window works by itself (a small window). Don\'t close it and don\'t start a video on Netflix meanwhile. You can close this popup.', { className: 'muted' }), stop],
     'running');

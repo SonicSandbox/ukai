@@ -35,6 +35,13 @@
       .finally(() => clearTimeout(timer));
   }
 
+  // `promise`, or a rejection Error(`why`) after `ms`: every wait on a message or a page ends, with words to show
+  function bounded(promise, ms, why) {
+    let timer = null;
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error(why || 'no answer')), ms); });
+    return Promise.race([Promise.resolve(promise), late]).finally(() => clearTimeout(timer));
+  }
+
   // Tries the kept port first, then 27631, 27632, ... 27635 in order, each for at most `ms`; the first 200 whose body
   // says `app: "surasura"` is kept.
   async function hello(fetchFn, ms = HELLO_MS) {
@@ -230,14 +237,20 @@
   // ---- v2: jobs and clips ----
   const hdr = (token, extra) => Object.assign({ 'X-Surasura-Token': token || '' }, extra || {});
 
+  // A list of jobs not in after this long is 'busy' (Surasura slow under load): the popup and the minute's look go on.
+  const JOBS_MS = 15000;
   // -> {status: 'ok', jobs} | {status: 'offline'|'badtoken'|'busy'|'unsupported'}
-  async function getJobs(token, fetchFn) {
+  async function getJobs(token, fetchFn, ms = JOBS_MS) {
     const d = await door(fetchFn);
     if (!d) return { status: 'offline' };
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const opts = { headers: hdr(token), cache: 'no-store' };
+    if (ctl) opts.signal = ctl.signal;
     let r;
     try {
-      r = await fetchFn(d.url + '/v1/jobs', { headers: hdr(token), cache: 'no-store' });
+      r = await bounded(fetchFn(d.url + '/v1/jobs', opts), ms, 'late');
     } catch (e) {
+      if (e && e.message === 'late') { if (ctl) ctl.abort(); return { status: 'busy' }; }
       await losePort(d.port);
       return { status: 'offline' };
     }
@@ -245,9 +258,10 @@
       if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
       if (r.status === 503) return { status: 'busy' };
       if (r.status === 404) return { status: 'unsupported' };
-      const j = await r.json();
+      const j = await bounded(r.json(), ms, 'late');
       return { status: 'ok', jobs: (j && j.jobs) || [] };
     } catch (e) {
+      if (e && e.message === 'late') { if (ctl) ctl.abort(); return { status: 'busy' }; }
       return { status: 'offline' };
     }
   }
@@ -333,7 +347,7 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

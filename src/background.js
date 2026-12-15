@@ -10,6 +10,14 @@ const deps = {
   },
 };
 
+// One flush at a time (the popup asks for the status every 2 s; the minute's alarm and startup flush too): two at once
+// could each write back their own copy of the queue. A post Surasura never answers frees the next flush after a minute.
+let flushing = null;
+function flushOnce() {
+  if (!flushing) flushing = D.bounded(D.flush(deps), 60000, 'the queue\'s post did not end').finally(() => { flushing = null; });
+  return flushing;
+}
+
 async function status() {
   const q = (await deps.storage.get('queue')) || [];
   return { queued: q.length, hasToken: !!(await deps.storage.get('token')) };
@@ -106,7 +114,7 @@ async function pairWait() {
         await chrome.storage.local.set({ token: r.token }); // first: it is handed over once
         await chrome.storage.local.remove('lostToken');
         await pairEnd(null);
-        D.flush(deps); // sends what was waiting
+        flushOnce().catch(() => {}); // sends what was waiting
         return;
       }
       if (r.status !== 'waiting' && r.status !== 'busy') return void (await pairEnd(r)); // denied, gone, offline, rejected
@@ -130,6 +138,7 @@ const autoEnv = {
   token: async () => (await chrome.storage.local.get('token')).token || null,
   jobs: (token) => D.getJobs(token, deps.fetch),
   players: async () => H.watchTabs(await chrome.tabs.query({ url: SITE_TABS }), await ownTabIds()),
+  running: async () => { const st = await offStatus(); return !!st && st.state === 'running'; },
   busy: async () => {
     if (takingOver) return true; // Record now / the season walk is opening its window
     const st = await offStatus();
@@ -154,10 +163,13 @@ async function closeOwnTab(tabId, windowId) {
 }
 
 // The look, a window closing and the press change `auto` one at a time (each reads it, waits, then writes it).
-// Nothing under the lock waits on Surasura.
+// Nothing under the lock waits on Surasura, and each turn gives up after LOCK_MS: a Chrome call that never answers
+// would otherwise hold Record now, the start of a run and every later look for good. A turn given up on may still
+// finish later and write `auto` beside the next one: only when a Chrome call hangs for 20 s, never in normal use.
+const LOCK_MS = 20000;
 let autoChain = Promise.resolve();
 function autoSerial(fn) {
-  const p = autoChain.then(fn);
+  const p = autoChain.then(() => D.bounded(fn(), LOCK_MS, 'Ukai\'s own state was busy too long'));
   autoChain = p.catch(() => {});
   return p;
 }
@@ -183,12 +195,13 @@ async function autoTick() {
 }
 
 // Record now or the season walk takes over from a window still waiting for the press (never two of Ukai's windows).
-// `takingOver` until its own window is open: a look meanwhile reads busy.
+// `takingOver` until its own window is open: a look meanwhile reads busy. A give-way the lock could not run is
+// skipped: Record now still opens its window.
 let takingOver = 0;
 async function autoGiveWay(open) {
   takingOver++;
   try {
-    const w = await autoSerial(() => A.giveWay(autoEnv));
+    const w = await autoSerial(() => A.giveWay(autoEnv)).catch(() => null);
     if (w) await closeOwnTab(w.tabId, w.windowId);
     return await open();
   } finally {
@@ -232,16 +245,20 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         return r;
       }
       case 'status': {
-        const f = await D.flush(deps);
-        return Object.assign(await status(), { flushed: f.sent, running: !!(await D.hello(deps.fetch)) });
+        // never waits on the queue's posts: a slow Surasura must not read as a background that is not answering
+        flushOnce().catch(() => {});
+        return Object.assign(await status(), { running: !!(await D.hello(deps.fetch)) });
       }
       case 'startBatch': {
         if (!(await isOwn(m.tabId))) return NOT_OWN;
         await ensureOffscreen();
         const r = await chrome.runtime.sendMessage(Object.assign({}, m, { to: 'offscreen', type: 'start' }));
-        // the press in the window Ukai opened by itself: the run is on
-        if (r && r.ok && (await autoSerial(() => A.pressed(autoEnv, m.tabId)))) {
-          chrome.tabs.sendMessage(m.tabId, { type: 'notice', text: null }).catch(() => {});
+        // the press in the window Ukai opened by itself: the run is on. Marked after the answer, never before it: the
+        // popup must hear "started" at once, even while the lock is busy.
+        if (r && r.ok) {
+          autoSerial(() => A.pressed(autoEnv, m.tabId)).then((on) => {
+            if (on) chrome.tabs.sendMessage(m.tabId, { type: 'notice', text: null }).catch(() => {});
+          }).catch(() => {});
         }
         return r;
       }
@@ -318,18 +335,18 @@ chrome.alarms.create('flush', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'pair') pairWait();
   if (a.name === 'flush') {
-    D.flush(deps).then((r) => r.sent && globalThis.UKAI_DEBUG && console.log('[surasura] delivered queued subtitles:', r.sent));
+    flushOnce().then((r) => r.sent && globalThis.UKAI_DEBUG && console.log('[surasura] delivered queued subtitles:', r.sent), () => {});
     autoTick();
   }
 });
-// a tab of his becoming a player: at once, not at the next minute (the waiting window closes, a run stops). Only
-// Netflix / Disney+ address changes wake the worker.
-chrome.tabs.onUpdated.addListener((_id, info) => { if (info.url && H.isWatchUrl(info.url)) autoTick(); },
-  { urls: SITE_TABS, properties: ['url'] });
+// a tab of his becoming a player: at once, not at the next minute (the waiting window closes, a run stops). No
+// filter argument: Chrome's tabs.onUpdated takes none and throws ("This event does not support filters"), which
+// stopped this whole worker from loading. The address is checked here instead.
+chrome.tabs.onUpdated.addListener((_id, info) => { if (info.url && H.isWatchUrl(info.url)) autoTick(); });
 chrome.windows.onRemoved.addListener((windowId) => autoSerial(async () => {
   const w = await autoEnv.get('auto');
   if (!w || w.windowId !== windowId) return; // any other window: nothing to ask
   const next = await A.windowGone(autoEnv, windowId, await autoEnv.result());
   if (next) globalThis.UKAI_DEBUG && console.log('[surasura] record by itself: window gone, next look after', new Date(next.nextAt).toLocaleTimeString());
 }).catch(() => {}));
-chrome.runtime.onStartup.addListener(() => D.flush(deps));
+chrome.runtime.onStartup.addListener(() => { flushOnce().catch(() => {}); });

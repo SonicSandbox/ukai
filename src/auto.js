@@ -10,6 +10,7 @@
 //   token() -> string|null, jobs(token) -> {status, jobs}
 //   players() -> [tab]       // the learner's tabs holding a player (Ukai's own excluded)
 //   busy() -> bool           // a batch or season walk runs, or one of Ukai's own windows is open
+//   running() -> bool        // the offscreen recorder says a run is on
 //   open(url) -> {tabId, windowId} | {error}, notice(tabId, jobs), stop(), exists(windowId) -> bool,
 //   close(tabId, windowId)   // Ukai's tab (the whole window when nothing else is in it)
 //   result() -> the last finished run's result, or null
@@ -34,7 +35,7 @@
 
   // One look (the alarm each minute, a tab that became a player). -> what it did, for the log and the tests:
   // 'off' | 'later' | 'busy' | 'player' | 'none' | 'opened' | 'refused' | 'waiting' | 'running' | 'closed-for-player' |
-  // 'stopped-for-player' | 'closed-ignored' | 'gone'
+  // 'stopped-for-player' | 'closed-ignored' | 'gone' | 'ended'
   async function tick(env) {
     const first = await env.locked(() => look(env));
     if (first !== 'ask') return first;
@@ -47,6 +48,12 @@
   async function look(env) {
     const w = await env.get('auto');
     if (w && !(await env.exists(w.windowId))) { await windowGone(env, w.windowId, await env.result()); return 'gone'; } // a close not heard
+    if (w && w.started && !(await env.running())) {
+      // the run is over (or its recorder is gone) but its window stayed: never 'running' for good, it goes as at a run's end
+      await windowGone(env, w.windowId, await env.result());
+      await env.close(w.tabId, w.windowId);
+      return 'ended';
+    }
     if (w) {
       // his watching comes first: a window that waits is closed, a run is stopped (its lines stay waiting). Not a
       // miss: he did not turn it down, and no window comes while he watches anyway.

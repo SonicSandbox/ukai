@@ -27,8 +27,23 @@ function store(init) {
 // `tabs`: his tabs ({id, url, windowId}); Surasura on 27631 answers hello and lists `jobs`; `slowCreate`: a promise
 // the new window waits for
 // `slowJobs`: a promise GET /v1/jobs waits for (Surasura busy making cards)
-function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null, slowJobs = null } = {}) {
+// A chrome event as Chrome makes it: none of the events background.js uses takes a filter, and Chrome throws on one
+// ("This event does not support filters") -- at the top of the service worker that stops the whole worker loading,
+// so every message from the popup (Send, Record now, the jobs' status) goes unanswered.
+function event(on, name) {
+  return {
+    addListener: (f, ...rest) => {
+      if (rest.length) throw new TypeError('Error in invocation of ' + name + '.addListener: This event does not support filters');
+      on[name] = f;
+    },
+    removeListener: () => {},
+  };
+}
+
+// `hung`: Chrome calls that never answer (by name, e.g. 'windows.get'); `fastLock`: the lock's turn gives up at once
+function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null, slowJobs = null, fastLock = false } = {}) {
   const on = {};
+  const hung = new Set();
   const did = [];
   const calls = [];
   const windows = new Set();
@@ -37,17 +52,17 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
     storage: { local: store(local), session: store({}) },
     runtime: {
       getManifest: () => ({ version: '0.2.0', host_permissions: ['*://*.netflix.com/*', '*://*.disneyplus.com/*'], content_scripts: [] }),
-      onMessage: { addListener: (f) => { on.message = f; } },
-      onStartup: { addListener: () => {} },
+      onMessage: event(on, 'message'),
+      onStartup: event(on, 'startup'),
       getContexts: async () => [{}],
       sendMessage: async (m) => {
         did.push(['runtime.sendMessage', m.type]);
         if (m.to === 'offscreen' && m.type === 'status') return offscreen;
-        if (m.to === 'offscreen' && m.type === 'start') return { ok: true };
+        if (m.to === 'offscreen' && m.type === 'start') { offscreen.state = 'running'; return { ok: true }; }
         return { ok: true };
       },
     },
-    alarms: { create: () => {}, clear: async () => {}, onAlarm: { addListener: (f) => { on.alarm = f; } } },
+    alarms: { create: () => {}, clear: async () => {}, onAlarm: event(on, 'alarm') },
     tabs: {
       // as Chrome: a url filter (only the site patterns Ukai has host permissions for) or a window
       query: async (q) => {
@@ -61,7 +76,7 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
       remove: async (id) => { did.push(['tabs.remove', id]); tabs.splice(tabs.findIndex((t) => t.id === id), 1); },
       update: async (id, v) => { did.push(['tabs.update', id, v]); },
       sendMessage: async (id, m) => { did.push(['tabs.sendMessage', id, plain(m)]); return { ok: true }; },
-      onUpdated: { addListener: (f, filter) => { if (filter) { on.updated = f; on.updatedFilter = filter; } }, removeListener: () => {} },
+      onUpdated: event(on, 'updated'),
     },
     windows: {
       create: async (o) => {
@@ -77,9 +92,13 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
         windows.delete(id);
         for (let i = tabs.length - 1; i >= 0; i--) if (tabs[i].windowId === id) tabs.splice(i, 1);
       },
-      get: async (id) => { if (!windows.has(id)) throw new Error('No window'); return { id }; },
+      get: async (id) => {
+        if (hung.has('windows.get')) return new Promise(() => {});
+        if (!windows.has(id)) throw new Error('No window');
+        return { id };
+      },
       update: async () => {},
-      onRemoved: { addListener: (f) => { on.removed = f; } },
+      onRemoved: event(on, 'removed'),
     },
     action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
     commands: { getAll: async () => [{ name: '_execute_action', shortcut: 'Alt+Shift+S' }] },
@@ -88,13 +107,14 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
     calls.push(url);
     if (!url.startsWith('http://127.0.0.1:27631/')) return Promise.reject(new Error('refused'));
     const body = url.endsWith('/v1/hello') ? { app: 'surasura', contract: 2 } : { jobs };
+    if (url.endsWith('/v1/online-subtitle')) return new Promise(() => {}); // Surasura slow to take a queued subtitle
     const answer = { ok: true, status: 200, json: async () => body };
     return url.endsWith('/v1/jobs') && slowJobs ? slowJobs.then(() => answer) : Promise.resolve(answer);
   };
   const ctx = {
     chrome, console: { log() {} }, TextEncoder, URL, encodeURIComponent, JSON, Promise, Date, Object, Array, Set, Map, String, Number, Error,
     // the notice's once-a-second retry and the quiet-until-ready wait, without the second
-    setTimeout: (f, ms) => (ms === 1000 ? setImmediate(f) : setTimeout(f, ms)), clearTimeout,
+    setTimeout: (f, ms) => (ms === 1000 ? setImmediate(f) : setTimeout(f, fastLock && ms === 20000 ? 30 : ms)), clearTimeout,
     fetch: async (url, opts) => door(url, opts), AbortController,
   };
   ctx.self = ctx;
@@ -102,8 +122,37 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
   vm.createContext(ctx);
   vm.runInContext(read('src/background.js'), ctx, { filename: 'background.js' });
   const send = (m) => new Promise((resolve) => { if (!on.message(m, {}, (r) => resolve(plain(r)))) resolve(undefined); });
-  return { chrome, on, did, calls, windows, offscreen, send, tabs };
+  return { chrome, on, did, calls, windows, offscreen, send, tabs, hung };
 }
+
+test('the worker loads as in Chrome: every listener is there (a filter on one would stop the whole worker)', () => {
+  // Chrome throws "This event does not support filters" for tabs.onUpdated's second argument; at the top of the service
+  // worker that left Ukai with no background at all: Send stayed pressed, the mining box never came
+  const bg = loadBackground();
+  for (const k of ['message', 'alarm', 'updated', 'removed', 'startup']) assert.strictEqual(typeof bg.on[k], 'function', k);
+});
+
+test('an address change on any other site wakes no look', async () => {
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true } });
+  bg.on.updated(7, { url: 'https://example.org/watch/123' });
+  bg.on.updated(7, { status: 'complete' });
+  await settle();
+  assert.deepStrictEqual(bg.calls, []);
+  assert.ok(!bg.did.some((d) => d[0] === 'windows.create'));
+});
+
+test('a Chrome call that never answers under the lock: the press and Record now still get their answer', async () => {
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true }, fastLock: true });
+  bg.on.alarm({ name: 'flush' });
+  await settle(); // the window waits for the press
+  bg.hung.add('windows.get');
+  bg.on.alarm({ name: 'flush' }); // this look now holds the lock and never gets its answer
+  await settle();
+  const within = (p) => Promise.race([p, new Promise((res) => setTimeout(() => res('hung'), 2000))]);
+  assert.deepStrictEqual(await within(bg.send({ type: 'startBatch', tabId: 50, streamId: 's', token: 'T', jobs: [JOB], windowId: 90 })), { ok: true });
+  const r = await within(bg.send({ type: 'openOwn', url: JOB.url }));
+  assert.notStrictEqual(r, 'hung', 'Record now waited on the lock for good');
+});
 
 test('the option off: the minute\'s look asks Surasura nothing about jobs', async () => {
   const bg = loadBackground({ local: { token: 'T' } });
@@ -141,6 +190,7 @@ test('the press in that window: the run is marked started and the page\'s words 
   await settle();
   const r = await bg.send({ type: 'startBatch', tabId: 50, streamId: 's', token: 'T', jobs: [JOB], windowId: 90 });
   assert.deepStrictEqual(r, { ok: true });
+  await settle(); // marked right after the answer
   assert.strictEqual(bg.chrome.storage.session.o.auto.started, true);
   assert.ok(bg.did.some((d) => d[0] === 'tabs.sendMessage' && d[1] === 50 && d[2].type === 'notice' && d[2].text === null));
 });
@@ -170,8 +220,6 @@ test('the run finished every episode and closed its window: the back-off resets'
 test('one of his tabs becomes a player while the window waits: Ukai closes its window at once, and it is no miss', async () => {
   const tabs = [{ id: 7, url: 'https://www.netflix.com/browse', windowId: 1 }];
   const bg = loadBackground({ local: { token: 'T', autoRecord: true }, tabs });
-  // only Netflix / Disney+ address changes wake the worker
-  assert.deepStrictEqual(plain(bg.on.updatedFilter), { urls: ['*://*.netflix.com/*', '*://*.disneyplus.com/*'], properties: ['url'] });
   bg.on.alarm({ name: 'flush' });
   await settle();
   tabs[0].url = 'https://www.netflix.com/watch/80000001';
@@ -258,4 +306,16 @@ test('Surasura answers while Record now\'s window is still being made: the look 
   assert.ok((await pending).ok);
   await settle();
   assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 1, 'a second window of Ukai\'s');
+});
+
+test('the popup\'s status is answered while a queued subtitle\'s post hangs (never read as a dead background)', async () => {
+  const queued = { schema: 1, site: 'netflix', video_id: '81000001', language: 'ja', title: 'Show E01', cues: [[0, 1, 'ぐぐっと']] };
+  const bg = loadBackground({ local: { token: 'T', queue: [queued] } });
+  const within = (p) => Promise.race([p, new Promise((res) => setTimeout(() => res('hung'), 2000))]);
+  const r = await within(bg.send({ type: 'status' }));
+  assert.notStrictEqual(r, 'hung', 'status waited on the queue\'s post');
+  assert.strictEqual(r.queued, 1);
+  // asked again while that post still hangs: no second flush beside it
+  await within(bg.send({ type: 'status' }));
+  assert.strictEqual(bg.calls.filter((u) => u.endsWith('/v1/online-subtitle')).length, 1);
 });
