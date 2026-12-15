@@ -33,7 +33,8 @@ test('a tab\'s address gives the video it plays on the three sites, and nothing 
 test('the line: the % in its band, N new and the cards; the ? lists the new words then the young ones', () => {
   const p = S.parts(IN);
   assert.deepStrictEqual([p.pct, p.band, p.known, p.rest], ['72%', 'warn', 'known', '48 new · 🃏 12 cards']);
-  assert.strictEqual(p.hint, '🆕 New: 喫茶店 · 注文 · 珈琲 · 常連 · 看板 · 開店 · 店長 · 会計 · 伝票 · 砂糖 · +38 more\n🌱 Young: 約束 · 先輩');
+  // each part its heading, its words on the line below, a blank line between the two (Sonic: "too condensed")
+  assert.strictEqual(p.hint, '🆕 New\n喫茶店 · 注文 · 珈琲 · 常連 · 看板 · 開店 · 店長 · 会計 · 伝票 · 砂糖 · +38 more\n\n🌱 Young\n約束 · 先輩');
   // one card, none, a figure not current, no young word, Known sentences as the score shown, a band Ukai doesn't know
   assert.strictEqual(S.parts(Object.assign({}, IN, { cards: 1 })).rest, '48 new · 🃏 1 card');
   assert.strictEqual(S.parts(Object.assign({}, IN, { cards: 0 })).rest, '48 new');
@@ -43,9 +44,9 @@ test('the line: the % in its band, N new and the cards; the ? lists the new word
   assert.deepStrictEqual([stale.pct, stale.band, stale.bare, stale.cards], ['—', 'plain', true, '🃏 12 cards']);
   assert.deepStrictEqual(S.badge(Object.assign({}, IN, { fresh: false })), { text: '' });
   assert.strictEqual(S.parts(IN).bare, false);
-  assert.ok(stale.hint.startsWith('🆕 New: Generate in Surasura'));
+  assert.ok(stale.hint.startsWith('🆕 New\nGenerate in Surasura'));
   const none = S.parts(Object.assign({}, IN, { pct: null, band: 'plain', new: 0, new_words: [], new_more: 0, young_words: [] }));
-  assert.deepStrictEqual([none.pct, none.hint], ['—', '🆕 New: none']);
+  assert.deepStrictEqual([none.pct, none.hint], ['—', '🆕 New\nnone']);
   assert.strictEqual(S.parts(Object.assign({}, IN, { score: 'sentences' })).known, 'sentences known');
   assert.strictEqual(S.parts(Object.assign({}, IN, { band: 'purple' })).band, 'plain');
 });
@@ -53,7 +54,7 @@ test('the line: the % in its band, N new and the cards; the ? lists the new word
 test('an episode out of the learning order says why it has no new count, never "Generate"', () => {
   const p = S.parts(Object.assign({}, IN, { new: null, new_words: [], new_more: 0, fresh: true, why: 'not in the learning order' }));
   assert.strictEqual(p.rest, '— new · 🃏 12 cards');
-  assert.ok(!p.hint.includes('Generate') && p.hint.startsWith('🆕 New: counted for episodes in your learning order'), p.hint);
+  assert.ok(!p.hint.includes('Generate') && p.hint.startsWith('🆕 New\nCounted for episodes in your learning order'), p.hint);
 });
 
 test('the icon\'s mark: the % in Surasura\'s band colour, nothing without a figure', () => {

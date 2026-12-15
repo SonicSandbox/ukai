@@ -31,22 +31,23 @@
   const list = (words, more) => words.join(' · ') + (more ? ` · +${more} more` : '');
 
   // The figures -> the line's parts: {pct, band, rest, hint}. `pct` "72%" (or "—" with no figure), `rest` the words after
-  // it, `hint` the ?'s words: the new words (the episode's most used first) and the young ones (cards still learned).
+  // it, `hint` the ?'s words: the new words (the episode's most used first) and the young ones (cards still learned) —
+  // each its heading on a line, its words on the next, a blank line between the two (the bubble keeps line breaks).
   function parts(s) {
     const counted = s.pct != null && s.fresh !== false; // (not current: a dash, never the last figure as today's)
     const pct = counted ? s.pct + '%' : '—';
     const known = s.score === 'sentences' ? 'sentences known' : 'known';
     const bits = [`${s.new == null ? '—' : s.new} new`];
     if (s.cards > 0) bits.push(`🃏 ${s.cards} card${s.cards === 1 ? '' : 's'}`);
-    const lines = [];
+    const blocks = [];
     if (s.new == null) {
-      lines.push(s.fresh === false ? '🆕 New: Generate in Surasura to count them.'
-        : '🆕 New: counted for episodes in your learning order.'); // (New arrivals, Finished)
+      blocks.push('🆕 New\n' + (s.fresh === false ? 'Generate in Surasura to count them.'
+        : 'Counted for episodes in your learning order.')); // (New arrivals, Finished)
     }
-    else lines.push('🆕 New: ' + (s.new_words.length ? list(s.new_words, s.new_more) : 'none'));
-    if (s.young_words && s.young_words.length) lines.push('🌱 Young: ' + list(s.young_words, s.young_more));
+    else blocks.push('🆕 New\n' + (s.new_words.length ? list(s.new_words, s.new_more) : 'none'));
+    if (s.young_words && s.young_words.length) blocks.push('🌱 Young\n' + list(s.young_words, s.young_more));
     const cards = s.cards > 0 ? bits.slice(1).join(' · ') : '';
-    return { pct, band: counted && BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), hint: lines.join('\n'),
+    return { pct, band: counted && BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), hint: blocks.join('\n\n'),
       bare: !counted && s.new == null, cards }; // bare: nothing counted yet, the line says only that it's in Surasura
   }
 
