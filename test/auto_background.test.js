@@ -18,7 +18,7 @@ const JOB = {
 // his tab, on Netflix's browse page, and Record now pressed in it
 const HIS = (extra) => Object.assign({ id: 7, windowId: 1, url: 'https://www.netflix.com/browse' }, extra);
 // an address as Chrome shows it to Ukai (no `tabs` permission): only on its host permissions' sites
-const seen = (url) => (/^https:\/\/[^/]*(netflix|disneyplus)\.com\//.test(url || '') ? url : undefined);
+const seen = (url) => (/^https:\/\/[^/]*(netflix|disneyplus|youtube)\.com\//.test(url || '') ? url : undefined);
 const RECORD_NOW = { type: 'startHere', kind: 'record', tabId: 7, streamId: 'sid', token: 'T', jobs: [JOB] };
 
 function store(init) {
@@ -562,12 +562,25 @@ test('Record now pressed in two windows at once: the second is refused and the f
   assert.strictEqual(lent(bg).tabId, 7);
 });
 
-test('the browser starts again: no run is left holding a tab', async () => {
+test('a reload of his tab (a load with no new address) on Netflix is no move; YouTube while an episode opens is', async () => {
   const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
   await bg.send(RECORD_NOW);
-  bg.on.startup();
+  bg.on.updated(7, { status: 'loading' }); // the browse page he pressed on, loading again
   await settle();
-  assert.strictEqual(lent(bg), undefined);
+  assert.strictEqual(stops(bg).length, 0);
+  await bg.send({ type: 'navigate', tabId: 7, url: JOB.url });
+  await settle();
+  bg.tabs[0].url = 'https://www.youtube.com/watch?v=abc'; // Ukai sees YouTube addresses, but no run goes there
+  bg.on.updated(7, { status: 'loading', url: bg.tabs[0].url });
+  await settle();
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)']);
+});
+
+test('two presses landing together: the second is refused before anything is awaited', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS(), HIS({ id: 9, windowId: 3 })] });
+  const [a, b] = await Promise.all([bg.send(RECORD_NOW), bg.send(Object.assign({}, RECORD_NOW, { tabId: 9 }))]);
+  assert.deepStrictEqual([a.ok, b.ok], [true, false]);
+  assert.strictEqual(lent(bg).tabId, 7);
 });
 
 test('he closes that tab: the run stops ("the tab was closed"); another tab closing changes nothing', async () => {
@@ -617,4 +630,15 @@ test('Record by itself\'s run ends: its own window closes (one recorder end for 
   await settle();
   await bg.send({ type: 'runEnded', tabId: 50 });
   assert.ok(bg.did.some((d) => d[0] === 'windows.remove' && d[1] === 90));
+});
+
+test('the run ends while his tab is on a site Ukai can\'t see (the move never heard): it stays there', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  await opensEpisode(bg);
+  bg.tabs[0].url = 'https://mail.example.org/'; // no event reached the worker (it was asleep)
+  bg.did.length = 0;
+  await bg.send({ type: 'runEnded', tabId: 7 });
+  assert.ok(!bg.did.some((d) => d[0] === 'tabs.update' && d[2].url), JSON.stringify(bg.did));
+  assert.strictEqual(bg.tabs[0].url, 'https://mail.example.org/');
 });
