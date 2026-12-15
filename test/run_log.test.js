@@ -36,7 +36,7 @@ function loadRecorder(tab = () => ({ alive: true })) {
   };
   const el = () => ({ play: async () => {}, getContext: () => ({ drawImage() {}, getImageData: () => ({ data: [] }) }), muted: false });
   const node = () => ({ connect() {}, gain: {}, getFloatTimeDomainData() {}, fftSize: 32 });
-  let walkEnv = null, walkGo = null;
+  let walkEnv = null, walkGo = null, walkFail = null;
   const ctx = {
     chrome, console: { log() {} }, Promise, Object, JSON, Date, Error, String, Array, Set, Map, Math, Number, URL, Float32Array,
     setTimeout, clearTimeout, setInterval, clearInterval, fetch: async () => { throw new Error('no network'); },
@@ -49,10 +49,10 @@ function loadRecorder(tab = () => ({ alive: true })) {
   ctx.self = ctx;
   vm.createContext(ctx);
   for (const f of ['src/delivery.js', 'src/walk.js']) vm.runInContext(read(f), ctx, { filename: f });
-  ctx.SurasuraWalk.runBatch = (jobs, env) => { walkEnv = env; return new Promise((r) => { walkGo = r; }); };
+  ctx.SurasuraWalk.runBatch = (jobs, env) => { walkEnv = env; return new Promise((r, j) => { walkGo = r; walkFail = j; }); };
   vm.runInContext(read('offscreen/offscreen.js'), ctx, { filename: 'offscreen.js' });
   const send = (m) => new Promise((resolve) => { if (!onMessage(m, {}, (r) => resolve(plain(r)))) setImmediate(() => resolve(undefined)); });
-  return { send, relayed, tracks, env: () => walkEnv, finish: (r) => walkGo(r) };
+  return { send, relayed, tracks, env: () => walkEnv, finish: (r) => walkGo(r), fail: (e) => walkFail(e) };
 }
 
 test('the capture ends by itself mid-run: the tab is muted at once, the run stops with the recorder\'s own words, and the log says which track', async () => {
@@ -172,6 +172,10 @@ test('⚙ → Copy run log: one line per entry, local time to the millisecond, t
   assert.match(lines[0], /^Ukai 0\.2\.0 run log, copied \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}, 2 entries$/);
   assert.strictEqual(lines[1], '2026-12-15 00:35:02.007 bg address tab=7 to=www.netflix.com/watch/81947283 verdict=site-moved-on');
   assert.strictEqual(lines[2], '2026-12-15 00:35:02.012 rec line-failed job=15 n=1 why=seek failed tracks=audio:live video:live');
+  // stored in arrival order, copied in time order
+  const o2 = loadOptions({ runLog: [{ t: t + 9, src: 'bg', ev: 'left' }, { t: t + 2, src: 'rec', ev: 'clip' }] });
+  await o2.els.copyLog.onclick();
+  assert.deepStrictEqual(o2.copied[0].split('\n').slice(1).map((l) => l.split(' ')[3]), ['clip', 'left']);
   assert.match(o.els.logMsg.children[0].textContent, /^✓ Copied \(2 lines\)$/);
   assert.ok(o.els.copyLog.afterIt && o.els.copyLog.afterIt.className === 'q', 'the button\'s ? is there');
 });
@@ -218,4 +222,24 @@ test('the page tells it started, and again when the back button brings it back w
   c.fire('pointerdown', { isTrusted: true });
   const r = await c.ask({ type: 'lastInput' });
   assert.ok(r.ago >= 0 && r.ago < 1000, JSON.stringify(r));
+});
+
+test('a late answer about an earlier run\'s capture never words the next run', async () => {
+  // run 1 ends in an error before the background answered about its capture's end; run 2 starts; then the answer lands
+  let answer, asked = 0;
+  const o = loadRecorder(() => (++asked === 1 ? new Promise((r) => { answer = r; }) : { alive: true })); // run 2's own start: yes
+  await o.send({ to: 'offscreen', type: 'start', tabId: 7, streamId: 's', token: 'T', here: true, jobs: [] });
+  await settle();
+  o.tracks[1].endByChrome();
+  await settle();
+  o.fail(new Error('boom'));
+  await settle();
+  assert.strictEqual((await o.send({ to: 'offscreen', type: 'status' })).state, 'finished');
+  o.tracks.forEach((t) => { t.readyState = 'live'; }); // a fresh capture for run 2
+  await o.send({ to: 'offscreen', type: 'start', tabId: 7, streamId: 's2', token: 'T', here: true, jobs: [] });
+  await settle();
+  answer({ alive: false });
+  await settle();
+  assert.strictEqual(await o.env().stopWhy(), null);
+  assert.strictEqual(o.env().shouldStop(), false);
 });

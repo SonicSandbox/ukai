@@ -51,7 +51,8 @@ function logText(entries, version) {
 el('copyLog').after(Q.mark(LOG_WHAT));
 el('copyLog').onclick = async () => {
   const { runLog } = await chrome.storage.local.get('runLog');
-  const entries = Array.isArray(runLog) ? runLog : [];
+  // in time order: the recorder's entries keep their own time and may land a moment after the background's
+  const entries = (Array.isArray(runLog) ? runLog : []).slice().sort((a, b) => (a.t || 0) - (b.t || 0));
   if (!entries.length) return void el('logMsg').replaceChildren(document.createTextNode('No run yet'));
   try {
     await navigator.clipboard.writeText(logText(entries, chrome.runtime.getManifest().version));

@@ -69,7 +69,9 @@ for (const [type, m] of Object.entries(notOwn)) {
     const r = await bg.send(m);
     assert.strictEqual(r.ok, false);
     assert.strictEqual(r.why, NOT_OWN);
-    assert.deepStrictEqual(bg.did, [], type + ' touched a tab or window: ' + JSON.stringify(bg.did));
+    // reading whether the tab is still there (tabAlive asks that first) changes nothing
+    const done = bg.did.filter((d) => d[0] !== 'tabs.get');
+    assert.deepStrictEqual(done, [], type + ' touched a tab or window: ' + JSON.stringify(done));
   });
 }
 

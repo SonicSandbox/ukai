@@ -779,3 +779,14 @@ test('the run log keeps the last 3000 entries, oldest dropped first; the recorde
   assert.deepStrictEqual(log.slice(-2).map((e) => e.ev), ['new', 'newer']);
   assert.strictEqual(log[2998].t, 1765788000123);
 });
+
+test('the tab closed while its run was on: asked about it, the background says gone ("closed"), not "you left"', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  await opensEpisode(bg);
+  bg.tabs.splice(0, 1);
+  bg.on.tabRemoved(7, { isWindowClosing: false }); // marks it left, then its Stop goes
+  await settle();
+  assert.strictEqual(lent(bg).left, true);
+  assert.deepStrictEqual(await bg.send({ type: 'tabAlive', tabId: 7 }), { alive: false });
+});

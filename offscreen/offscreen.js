@@ -10,6 +10,7 @@ let status = { state: 'idle' };
 let stopFlag = false;
 let stopWhy = null; // the words a Stop gives the lines it leaves (the background's: he left or closed the tab)
 let whyPending = null; // the capture ended: which words, once the background said whether the tab is still there
+let run = 0; // which run: a late answer about an earlier run's capture never words the next one
 // the words, once known (the walk asks when it hands back the lines a Stop left)
 const whyNow = async () => { if (whyPending) await whyPending; return stopWhy; };
 
@@ -37,7 +38,9 @@ async function holding(m, stream) {
       runLog('capture-ended', { track: t.kind, tracks: trackState(stream) });
       relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {});
       if (!stopFlag && !stopWhy && !whyPending) {
+        const mine = run;
         whyPending = relay({ type: 'tabAlive', tabId: m.tabId }).catch(() => null).then((a) => {
+          if (mine !== run) return;
           if (!stopWhy) {
             stopWhy = a && a.alive === true ? 'stopped (the tab\'s recording ended by itself)'
               : a && a.why ? 'stopped (you left the tab)' : 'stopped (the tab was closed)';
@@ -66,6 +69,7 @@ async function startBatch(m) {
   stopFlag = false;
   stopWhy = null;
   whyPending = null;
+  run++;
   const here = !!m.here;
   status = { state: 'running', here, message: 'Starting…' };
   runLog('run-start', { here, jobs: (m.jobs || []).map((j) => ({ job: j.job, video: j.video_id, lines: (j.lines || []).length })) });
@@ -175,6 +179,7 @@ async function startSeason(m) {
   stopFlag = false;
   stopWhy = null;
   whyPending = null;
+  run++;
   status = { state: 'running', here: true, progress: { kind: 'season', i: 0, n: m.episodes.length, title: '', done: 0 } };
   let stream = null;
   const ask = async (msg) => {

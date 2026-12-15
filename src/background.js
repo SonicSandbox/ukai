@@ -501,8 +501,10 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'openFailed': return { count: await openFailed(m.job) };
       case 'openOk': await openOk(m.job); return { ok: true };
       case 'tabAlive': { // also offscreen's question before it captures: a {to: 'offscreen'} start skips this file
+        // a closed tab first: closing it marks it left before its Stop goes, and its words are "closed", never "left"
+        try { await chrome.tabs.get(m.tabId); } catch (e) { return { alive: false }; }
         if (!(await isOwn(m.tabId))) return Object.assign({ alive: false }, NOT_OWN);
-        try { await chrome.tabs.get(m.tabId); return { alive: true }; } catch (e) { return { alive: false }; }
+        return { alive: true };
       }
       case 'captureLive': {
         // the capture is live: the tab un-muted (its sound goes only into the capture now, never to the speakers).
