@@ -46,6 +46,29 @@ chrome.storage.onChanged.addListener((ch) => {
   if ('token' in ch) show(); // paired, or a 401 removed it
   if ('autoRecord' in ch || 'surasuraAuto' in ch) showAuto();
 });
+// The run log (src/background.js runLog): what the last runs did, as plain lines, to paste to whoever helps
+const LOG_WHAT = 'What Ukai\'s last recordings did, step by step: each line\'s start, stop and reason, and each address change of the tab. Paste it to whoever helps. Episode ids and Netflix / Disney+ paths only; never your other sites.';
+function logText(entries, version) {
+  const two = (n, w) => String(n).padStart(w || 2, '0');
+  const when = (t) => { const d = new Date(t); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${two(d.getMilliseconds(), 3)}`; };
+  const rest = (e) => Object.keys(e).filter((k) => !['t', 'src', 'ev'].includes(k) && e[k] !== undefined)
+    .map((k) => `${k}=${typeof e[k] === 'object' ? JSON.stringify(e[k]) : e[k]}`).join(' ');
+  return [`Ukai ${version} run log, copied ${when(Date.now())}, ${entries.length} entries`]
+    .concat(entries.map((e) => `${when(e.t)} ${e.src} ${e.ev} ${rest(e)}`.trimEnd())).join('\n');
+}
+el('copyLog').after(Q.mark(LOG_WHAT));
+el('copyLog').onclick = async () => {
+  const { runLog } = await chrome.storage.local.get('runLog');
+  // in time order: the recorder's entries keep their own time and may land a moment after the background's
+  const entries = (Array.isArray(runLog) ? runLog : []).slice().sort((a, b) => (a.t || 0) - (b.t || 0));
+  if (!entries.length) return void el('logMsg').replaceChildren(document.createTextNode('No run yet'));
+  try {
+    await navigator.clipboard.writeText(logText(entries, chrome.runtime.getManifest().version));
+    el('logMsg').replaceChildren(document.createTextNode(`✓ Copied (${entries.length} lines)`));
+  } catch (e) {
+    el('logMsg').replaceChildren(document.createTextNode('✗ Couldn\'t copy'), Q.mark(String((e && e.message) || e)));
+  }
+};
 show();
 showBadge();
 showAuto();

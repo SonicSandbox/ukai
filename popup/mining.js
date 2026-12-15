@@ -224,7 +224,9 @@ async function initMining(tab, st) {
     }
     const base = `${plural(done, 'clip')}` + (failed ? ` · ${failed} failed` : '') + (left ? ` · ${left} wait` : '');
     const go = 'Lines not done still wait: press Record now to go on.';
-    const w = (head, extra, cls) => ({ text: head + base, hint: [extra].concat(reasons).filter(Boolean).join('\n'), cls });
+    // anything short of a clean run: where to get what happened, to send it
+    const LOG = 'What happened, step by step: ⚙ → Copy run log.';
+    const w = (head, extra, cls) => ({ text: head + base, hint: [extra].concat(reasons, cls === 'bad' ? [LOG] : []).filter(Boolean).join('\n'), cls });
     // lines a Stop handed back (`closed`): Surasura makes the cards from the clips now; those lines come with the next mine
     const closed = res.reduce((n, x) => n + (x.closed || 0), 0);
     const cards = closed ? 'Surasura makes cards from the clips now; the lines not recorded come back when you mine again.' : '';
@@ -232,7 +234,7 @@ async function initMining(tab, st) {
     if (r.status === 'stopped') return w('■ Stopped · ', [r.why && r.why !== 'stopped' ? cap(r.why) + '.' : '', cards || go].filter(Boolean).join(' '), 'bad');
     if (r.status === 'aborted') return w('⚠ Surasura stopped answering · ', 'It was busy or closed after several tries. What it got is kept. ' + go, 'bad');
     if (r.status === 'needs-click') return w('⚠ Press Record now to go on · ', r.message, 'bad');
-    if (r.status === 'ended') return w('■ Recording ended · ', 'The tab or Ukai\'s window was closed. ' + (cards || go), 'bad');
+    if (r.status === 'ended') return w('■ Recording ended · ', (r.why && r.why !== 'stopped' ? cap(r.why) + '. ' : 'The tab or Ukai\'s window was closed. ') + (cards || go), 'bad');
     return w('⚠ Stopped by an error · ', r.message || '', 'bad');
   }
 

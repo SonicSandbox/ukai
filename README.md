@@ -68,9 +68,15 @@ popup then shows "🎬 N episodes · M lines" (the ? beside it says how it works
    its sound as you had it. Progress is in the popup when you reopen it ("🎬 1/2 · line 5/14 · ✓4 ✗1").
 4. **Stop** ends it. The episode it was on is reported done at once, its lines not recorded marked "stopped", so
    Surasura makes the cards from the clips that arrived; those lines come back the next time you mine. If you go to
-   another page in that tab, or close it, it stops the same way and never pulls you back.
+   another page in that tab, or close it, it stops the same way and never pulls you back. Netflix playing the next
+   episode by itself at an episode's end is not you (only a click or key of yours in that tab right before a move makes
+   it yours): the tab is taken back to the episode it records. If the tab's recording ends by itself, the run stops at
+   once and the ? says so.
 5. The result is one line in the mining box ("✓ 5 clips · 1 failed", the reasons behind its ?). The × puts it away;
    it goes by itself after 5 minutes. On an episode page of yours the mining box sits under the subtitle form.
+6. **Something went wrong?** ⚙ → **Copy run log** copies what the last runs did, step by step (each line's start, stop
+   and reason, the recording's state, each address change of the tab and what Ukai made of it), to paste to whoever
+   helps. It is kept only in this browser (the last 3000 steps), with episode ids and Netflix / Disney+ paths only.
 
 **Record by itself** *(an option in Ukai's settings ⚙, off by default; Surasura's Settings can turn it on or off
 for Ukai, and then the box shows "set in Surasura")*: when episodes wait, Ukai opens its small window
