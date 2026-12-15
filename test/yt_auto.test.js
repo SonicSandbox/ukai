@@ -782,3 +782,64 @@ test('⚙: Surasura\'s say shows in the box, can\'t be changed here, and says wh
     assert.strictEqual(o.els.autoRecord.disabled, false, 'Record by itself keeps its own say');
   }
 });
+
+// ---- UKAI-YT-AUTO-3b: the review's fixes ----
+test('YouTube: the next video already playing when its address comes counts from then (autoplay), not from its next event', () => {
+  const B = 'rilgdFUWzt8';
+  const p = page(W);
+  p.run('src/yt_watch.js');
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  p.video.paused = false;
+  p.media('playing', 0, 0);
+  p.video.currentSrc = 'blob:https://www.youtube.com/v2';
+  p.media('playing', 600, 0); // the next video's own event, the address still the last one's
+  p.at(601); p.video.currentTime = 1;
+  p.goTo('https://www.youtube.com/watch?v=' + B);
+  p.fire('yt-navigate-finish');
+  p.message({ ukai: 'yt-page', video: B, audio: 'ja' });
+  p.at(900); p.video.currentTime = 300; // played on to here with no event of its own
+  p.winFire('pagehide');
+  const left = p.sent.filter((m) => m.type === 'watched' && m.done).map((m) => [m.video, m.seconds]);
+  assert.deepStrictEqual(left, [[V, 601], [B, 299]]);
+});
+
+test('YouTube: seconds played before the page said Japanese wait for it, never thrown away at a hide', () => {
+  const p = page(W);
+  p.run('src/yt_watch.js');
+  p.video.paused = false;
+  p.media('playing', 0, 0); // playing before the page's data came
+  p.at(100); p.video.currentTime = 100;
+  p.document.visibilityState = 'hidden';
+  p.fire('visibilitychange');
+  assert.deepStrictEqual(p.sent.filter((m) => m.type === 'watched'), [], 'not known Japanese: nothing told yet');
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  p.at(200); p.video.currentTime = 200;
+  p.winFire('pagehide');
+  assert.deepStrictEqual(p.sent.filter((m) => m.type === 'watched').map((m) => m.seconds), [200]);
+});
+
+test('YouTube: a volume slider\'s drag is one look, not one per step', () => {
+  const p = page(W);
+  p.run('src/yt_watch.js');
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  p.video.paused = false;
+  p.media('playing', 0, 0);
+  let looks = 0;
+  const q = p.document.querySelector;
+  p.document.querySelector = (s) => { looks++; return q(s); };
+  for (let i = 1; i <= 20; i++) { p.video.volume = 1 - i / 40; p.media('volumechange', i / 10); }
+  assert.strictEqual(looks, 0, 'still heard: nothing to do');
+  p.video.muted = true;
+  p.media('volumechange', 3);
+  assert.ok(looks > 0, 'muted: the span closes');
+});
+
+test('Chrome started afresh: every video Ukai follows is left, so its report goes', async () => {
+  const local = { ytAuto: { [V]: { at: 1, seconds: 400, state: 'removed', left: false, tab: 7 }, abcdefghijk: { at: 1, seconds: 3, state: 'added', left: true } } };
+  let chain = Promise.resolve();
+  const env = { now: () => 2, get: async (k) => JSON.parse(JSON.stringify(local[k] || null)), set: async (k, v) => { local[k] = v; },
+    locked: (fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; } };
+  assert.strictEqual(await Y.restarted(env), true);
+  assert.strictEqual(local.ytAuto[V].left, true);
+  assert.strictEqual(await Y.restarted(env), false, 'nothing open: nothing written');
+});

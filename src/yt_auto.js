@@ -232,7 +232,20 @@
     return out;
   }
 
-  const api = { summary, audioOf, opened, played, left, tabGone, sweep, watchUrl, MAX_DELTA, SKIP_MS, KEEP_MS, RETRY_MS,
+  // Chrome started afresh: the tabs that showed the videos it follows are gone (a restored tab has a new id and its page
+  // says so again), so each is left: its report goes at the next sweep instead of waiting out KEEP_MS.
+  async function restarted(env) {
+    return env.locked(async () => {
+      const all = (await env.get('ytAuto')) || {};
+      const open = Object.keys(all).filter((v) => !all[v].left);
+      if (!open.length) return false;
+      for (const v of open) all[v] = Object.assign({}, all[v], { left: true });
+      await env.set('ytAuto', all);
+      return true;
+    });
+  }
+
+  const api = { summary, audioOf, opened, played, left, tabGone, sweep, restarted, watchUrl, MAX_DELTA, SKIP_MS, KEEP_MS, RETRY_MS,
     ADDING_MS, KEPT };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiYtAuto = Object.freeze(api); // (on YouTube's own page too: never changed from there)

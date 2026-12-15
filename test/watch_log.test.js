@@ -254,3 +254,98 @@ test('Netflix: the next episode in the same page ends the last one\'s session; D
   d.media('playing', 0, 0);
   assert.deepStrictEqual(d.posted, []);
 });
+
+// ---- UKAI-YT-AUTO-3b: the review's fixes ----
+test('a speed change closes the span at the old speed: 30 min at 1x then 30 min at 2x is an hour', () => {
+  assert.ok(L.EVENTS.includes('ratechange'), 'the video\'s own rate change is one of its events');
+  const v = vid();
+  const m = L.meter();
+  m.mark(0, true, v);
+  v.currentTime = 1800; v.playbackRate = 2;
+  m.mark(1800000, true, v); // ratechange
+  v.currentTime = 1800 + 3600;
+  assert.strictEqual(m.take(3600000, false, v), 3600);
+  const slow = vid({ playbackRate: 0.5 }); // half speed: 300 s of video in 600 s of his time
+  const n = L.meter();
+  n.mark(0, true, slow);
+  slow.currentTime = 300;
+  assert.strictEqual(n.take(600000, false, slow), 600, 'the span measured at its own speed');
+});
+
+test('Netflix: seconds played before its language is known wait for it, never thrown away at a hide', () => {
+  const p = netflix();
+  p.video.paused = false;
+  p.media('playing', 0, 0);
+  p.media('pause', 300, 300); // (still playing a moment: a pause event with paused false)
+  p.document.visibilityState = 'hidden';
+  p.fire('visibilitychange'); // hidden before the player's audio answer
+  assert.deepStrictEqual(watched(p), []);
+  p.hook({ source: 'surasura-reply', id: p.posted.find((m) => m.op === 'audio').id, result: 'ja-JP' });
+  p.video.paused = true;
+  p.media('pause', 600, 600);
+  p.winFire('pagehide');
+  assert.deepStrictEqual(watched(p).map((m) => m.seconds), [600]);
+});
+
+test('a word after its session ended (the tab\'s last word late, a pause past hours) is a next part, never over the first', async () => {
+  const e = env();
+  await L.played(e, s({ seconds: 2400 }), 7);
+  await L.tabGone(e, 7); // closed before the page's own last word landed
+  await L.played(e, s({ seconds: 60, done: true }), 7);
+  assert.deepStrictEqual((await L.flush(e)).sent, 2);
+  const [sent] = e.posts;
+  assert.deepStrictEqual(sent.map((x) => [x.start - (T0 - 600000), x.seconds]), [[0, 2400], [1, 60]],
+    'two rows for Surasura (site, video, start): the second a millisecond later');
+  await L.played(e, s({ seconds: 30, done: true }), 7); // and a third, after the report took the first two
+  assert.deepStrictEqual((await L.flush(e)).sent, 1);
+  assert.strictEqual(e.posts[1][0].start - (T0 - 600000), 2);
+});
+
+test('Chrome started afresh: the sessions open before end and go at the next look', async () => {
+  const e = env();
+  await L.played(e, s({ seconds: 500 }), 7);
+  assert.strictEqual(await L.restarted(e), true);
+  assert.strictEqual(await L.restarted(e), false, 'nothing open: nothing written');
+  assert.deepStrictEqual((await L.flush(e)).sent, 1);
+});
+
+test('the minute\'s look reads nothing once the log is empty (no storage read while he watches nothing)', async () => {
+  const e = env();
+  await L.played(e, s({ seconds: 100, done: true }), 7);
+  await L.flush(e);
+  let reads = 0;
+  const get = e.get;
+  e.get = async (k) => { reads++; return get(k); };
+  await L.flush(e);
+  await L.flush(e);
+  assert.strictEqual(reads, 1, 'one look finds it empty; the next ones read nothing');
+  await L.played(e, s({ start: T0, seconds: 50, done: true }), 7);
+  assert.deepStrictEqual((await L.flush(e)).sent, 1, 'a new session: looked at again');
+});
+
+test('the events the meter listens to: the video\'s own state changes only, never a per-tick one', () => {
+  const allowed = new Set(['play', 'playing', 'pause', 'ended', 'seeking', 'seeked', 'waiting', 'ratechange', 'volumechange', 'emptied']);
+  for (const n of L.EVENTS) assert.ok(allowed.has(n), n);
+  for (const n of ['timeupdate', 'progress', 'loadeddata']) assert.ok(!L.EVENTS.includes(n), n);
+  const bg = read('src/background.js');
+  const part = bg.slice(bg.indexOf('// The watch-time log'), bg.indexOf("chrome.alarms.create('flush'"));
+  assert.ok(part.includes('watchTabGone'));
+  assert.doesNotMatch(part.replace(/function ytSweepSoon\(\) \{[\s\S]*?\n\}\n/, ''), /setInterval|setTimeout|chrome\.alarms|requestAnimationFrame/,
+    'the background\'s watch-time code: no timer of its own (the leave\'s sweep is Ukai\'s, from before)');
+  assert.doesNotMatch(read('src/yt_auto.js'), /setInterval|setTimeout|chrome\.alarms|requestAnimationFrame/);
+  assert.doesNotMatch(read('src/content.js'), /requestVideoFrameCallback|MutationObserver|addEventListener\('timeupdate'/);
+});
+
+test('Netflix: an audio answer of nothing (its player not ready) is asked again at the next playing, three times at most', () => {
+  const p = netflix();
+  p.video.paused = false;
+  const asks = () => p.posted.filter((m) => m.op === 'audio');
+  p.media('playing', 0, 0);
+  p.media('playing', 1, 1);
+  assert.strictEqual(asks().length, 1, 'one ask at a time: none while the first waits');
+  for (let i = 0; i < 5; i++) {
+    p.hook({ source: 'surasura-reply', id: asks().at(-1).id, result: '' });
+    p.media('playing', 2 + i, 2 + i);
+  }
+  assert.strictEqual(asks().length, 3);
+});

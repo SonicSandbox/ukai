@@ -727,4 +727,7 @@ chrome.windows.onRemoved.addListener((windowId) => autoSerial(async () => {
   const next = await A.windowGone(autoEnv, windowId, await autoEnv.result());
   if (next) globalThis.UKAI_DEBUG && console.log('[surasura] record by itself: window gone, next look after', new Date(next.nextAt).toLocaleTimeString());
 }).catch(() => {}));
-chrome.runtime.onStartup.addListener(() => { flushOnce().catch(() => {}); });
+chrome.runtime.onStartup.addListener(() => {
+  flushOnce().catch(() => {});
+  Y.restarted(ytEnv).catch(() => {}).then(() => WL.restarted(logEnv)).catch(() => {}).then(ytSweepSoon); // (tabs from before are gone)
+});

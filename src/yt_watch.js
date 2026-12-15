@@ -28,6 +28,7 @@
   function hand(done) {
     if (!cur) return;
     const v = player();
+    if (!cur.ja && !done) { cur.m.mark(Date.now(), on(v), v); return; } // (not known Japanese yet: its seconds wait)
     const s = cur.m.take(Date.now(), !done && on(v), v);
     if (cur.ja && (s > 0 || done)) {
       ask({ type: 'watched', site: 'youtube', video: cur.video, language: 'ja', start: cur.start, seconds: s, ended: cur.ended, done: !!done });
@@ -38,7 +39,8 @@
     const id = idOf() || (cur && mini() ? cur.video : null);
     if (id === (cur && cur.video)) return;
     hand(true);
-    cur = id ? { video: id, start: Date.now(), m: L.meter(), ja: false, ended: false, seen: false } : null;
+    cur = id ? { video: id, start: Date.now(), m: L.meter(), ja: false, ended: false, seen: false, heard: null } : null;
+    if (cur) { const v = player(); cur.m.mark(Date.now(), on(v), v); } // (it may be playing already: autoplay)
   }
 
   window.addEventListener('message', (ev) => {
@@ -52,10 +54,13 @@
 
   // the main video's own events: each closes the span so far and opens the next if it still counts
   function media(ev) {
+    const t = ev.target;
+    if (ev.type === 'volumechange' && cur && t && (!t.muted && t.volume > 0) === cur.heard) return; // (a slider's drag)
     const v = player();
     if (!v || ev.target !== v) return; // (a preview elsewhere on the page)
     sync();
     if (!cur) return;
+    cur.heard = !v.muted && v.volume > 0;
     const ad = adShowing();
     if (ev.type === 'playing' && !ad) cur.seen = true;
     // its end: only once this video has played here (the player may still say "ended" from the last one a moment)

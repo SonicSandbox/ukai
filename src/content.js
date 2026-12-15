@@ -95,40 +95,53 @@
   // Watch time (src/watch_log.js; CONTRACT.md v5 § POST /v1/watch-log): the seconds the episode plays here, heard, from
   // the video's own events — no timer, nothing per frame — told to the background when the tab hides and once when he
   // leaves it (another episode, the page gone). Only a Japanese one: a Japanese subtitle this page loaded for it, or
-  // (Netflix) Japanese audio as its player says, asked once per episode. The background never counts a run's own tab.
+  // (Netflix) Japanese audio as its player says, asked at the episode's start and again while unknown (3 at most). The
+  // background never counts a run's own tab.
   const W = self.UkaiWatchLog;
-  let ws = null; // {id, start, m, audio}
+  let ws = null; // {id, start, m, audio, asks, cid, heard}
   const mainVideo = () => Array.from(document.querySelectorAll('video'))
     .sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight)[0] || null;
   const wsJa = () => ws.audio === 'ja' || Array.from(tracks.values()).some((t) => t.videoId === ws.id && t.language === 'ja');
   function wsHand(done) {
     if (!ws) return;
     const v = mainVideo();
+    if (!done && !wsJa()) { ws.m.mark(Date.now(), W.counting(v, false), v); return; } // (not known Japanese yet: its seconds wait)
     const s = ws.m.take(Date.now(), !done && W.counting(v, false), v);
     if ((s > 0 || done) && wsJa()) {
       try {
         chrome.runtime.sendMessage({ type: 'watched', site: S.site, video: ws.id, language: 'ja', start: ws.start, seconds: s, ended: false, done: !!done }).catch(() => {});
       } catch (e) { /* Ukai reloaded: this page is cut off */ }
     }
-    if (done) ws = null;
+    if (done) { if (ws.cid) pending.delete(ws.cid); ws = null; }
+  }
+  // Netflix's own audio track (no wait: an answer that never comes leaves it unknown); asked again at the episode's
+  // next `playing` while unknown (its player may not have it at the first event), three times at most
+  function wsAudio() {
+    if (S.site !== 'netflix' || !ws || ws.audio !== null || ws.asks >= 3 || pending.has(ws.cid)) return; // (one ask at a time)
+    const id = ws.id;
+    const cid = ws.cid = ++seq;
+    ws.asks++;
+    pending.set(cid, (r) => { if (ws && ws.id === id) ws.audio = P.normLang(String((r && r.result) || '')) || null; });
+    window.postMessage({ source: 'surasura-cmd', id: cid, op: 'audio' }, '*');
   }
   function wsSync() {
     const id = currentId();
     if (id === (ws && ws.id)) return;
     wsHand(true);
     if (!id) return;
-    ws = { id, start: Date.now(), m: W.meter(), audio: null };
-    if (S.site === 'netflix') { // the player's own audio track, once (no wait: an answer that never comes leaves it unknown)
-      const cid = ++seq;
-      pending.set(cid, (r) => { if (ws && ws.id === id) ws.audio = P.normLang(String((r && r.result) || '')) || null; });
-      window.postMessage({ source: 'surasura-cmd', id: cid, op: 'audio' }, '*');
-    }
+    ws = { id, start: Date.now(), m: W.meter(), audio: null, asks: 0, cid: 0, heard: null };
+    wsAudio();
   }
   function wsMedia(ev) {
+    const t = ev.target;
+    if (ev.type === 'volumechange' && ws && t && (!t.muted && t.volume > 0) === ws.heard) return; // (a slider's drag)
     const v = mainVideo();
-    if (!v || ev.target !== v) return;
+    if (!v || t !== v) return;
     wsSync();
-    if (ws) ws.m.mark(Date.now(), W.counting(v, false), v);
+    if (!ws) return;
+    ws.heard = !v.muted && v.volume > 0;
+    if (ev.type === 'playing') wsAudio();
+    ws.m.mark(Date.now(), W.counting(v, false), v);
   }
   for (const name of W.EVENTS) document.addEventListener(name, wsMedia, true); // (media events don't bubble)
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') wsHand(false); });

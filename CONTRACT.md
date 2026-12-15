@@ -180,9 +180,12 @@ library's language (Japanese now: YouTube's audio by v5's rule, Netflix / Disney
 loaded or Japanese audio as Netflix's player says), whether or not it is in the library and whatever *Add YouTube videos
 I open* says; only while paired; a session under 10 s is not sent. Measured from the video element's own events (no
 timer); a session is sent once he leaves it, with anything else waiting, in one report.
-→ `200 {"ok": true, "kept": <n>}` (a session of a language with no library there is let go) · `400` a body it can't take
-· `401` · `503` busy: Ukai sends them again, waiting 1, 2, 4 … up to 60 minutes between tries, a week at most. Surasura
-keeps one row per session (site, video and start: a report sent twice counts once), locally only, never in Send report.
+→ `200 {"ok": true, "kept": <n>, "skipped": <n>}` (a session of a language with no library there is let go; a session
+it can't take — a clock gone wrong, a bad id — is skipped, never the report's others) · `400` a body that isn't a report
+(another schema, no sessions, more than 100) · `401` · `503` busy: Ukai sends them again, waiting 1, 2, 4 … up to 60
+minutes between tries, a week at most. Surasura keeps one row per session (site, video and start: a report sent twice
+counts once), locally only, never in Send report. A session's word after Ukai ended it (its tab's last word late, a
+pause of hours) is its next part, its start a millisecond later: never written over the first.
 
 ## Surasura's say
 `hello`'s optional `auto_record` (Record by itself) and `youtube_add` (Add YouTube videos I open), each `true` on,

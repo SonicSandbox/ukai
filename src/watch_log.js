@@ -15,7 +15,7 @@
 (function (root) {
   const MIN = 60 * 1000;
   // the video's events the meter listens to (each closes the span so far and opens the next if it still plays)
-  const EVENTS = ['play', 'playing', 'pause', 'ended', 'seeking', 'seeked', 'waiting', 'volumechange', 'emptied'];
+  const EVENTS = ['play', 'playing', 'pause', 'ended', 'seeking', 'seeked', 'waiting', 'ratechange', 'volumechange', 'emptied'];
   const MAX_SPAN = 6 * 3600; // seconds: one span counts at most this (a clock that jumped)
   const MAX_SESSION = 24 * 3600; // seconds: a session is at most a day (Surasura's bound)
   const MIN_SECONDS = 10; // a session shorter than this (a glance) is not kept
@@ -40,12 +40,12 @@
   // was) — and the next span starts if `on`. `take(now, on, v)`: the seconds
   // owed, handed over.
   function meter() {
-    let since = null, at = 0, src = null, owed = 0;
+    let since = null, at = 0, src = null, rate = 1, owed = 0;
     const mark = (now, on, v) => {
       if (since !== null) {
         let span = Math.max(0, now - since) / 1000;
         if (v && v.currentSrc === src && typeof v.currentTime === 'number') {
-          const media = (v.currentTime - at) / (v.playbackRate > 0 ? v.playbackRate : 1);
+          const media = (v.currentTime - at) / rate; // (the span's own speed: a rate change closes it at the old one)
           if (media >= 0) span = Math.min(span, media + 1);
         }
         owed += Math.min(span, MAX_SPAN);
@@ -53,6 +53,7 @@
       since = on ? now : null;
       at = v && typeof v.currentTime === 'number' ? v.currentTime : 0;
       src = v ? v.currentSrc : null;
+      rate = v && v.playbackRate > 0 ? v.playbackRate : 1;
     };
     return {
       mark,
@@ -69,12 +70,19 @@
     SITES[s.site].test(s.video) && LANGS.includes(s.language) && Number.isFinite(s.start) && s.start > 0 &&
     typeof s.seconds === 'number' && Number.isFinite(s.seconds) && s.seconds >= 0;
   const idOf = (s) => s.site + ':' + s.video + ':' + Math.round(s.start);
-  const fresh = () => ({ open: {}, done: [], tries: 0, retryAt: 0 });
+  const fresh = () => ({ open: {}, done: [], closed: {}, tries: 0, retryAt: 0 });
+  // Whether the log may hold anything (this worker's memory): false once a look found it empty, so the minute's look
+  // reads nothing while he watches nothing; a worker started afresh looks once.
+  let maybe = true;
 
-  // an open session ended (`now`): kept for the next report when long enough
+  // an open session ended (`now`): kept for the next report when long enough. `closed[id]` counts its parts: a word
+  // from its page after this (the tab's last word landing after its close, a pause past STALE_MS) opens a next part
+  // whose start is a millisecond later, so Surasura keeps both (its row is the site, video and start).
   function close(log, id, now) {
     const e = log.open[id];
     delete log.open[id];
+    log.closed = log.closed || {};
+    log.closed[id] = { n: ((log.closed[id] || {}).n || 0) + 1, at: now };
     if (e && e.seconds >= MIN_SECONDS) {
       log.done.push({ site: e.site, video: e.video, language: e.language, start: e.start, seconds: Math.round(e.seconds * 10) / 10, ended: now });
       log.done = log.done.slice(-KEPT);
@@ -89,7 +97,9 @@
     return env.locked(async () => {
       const log = Object.assign(fresh(), await env.get('watchLog'));
       const id = idOf(s);
-      const e = log.open[id] || { site: s.site, video: s.video, language: s.language, start: Math.round(s.start), seconds: 0 };
+      const part = (log.closed[id] || {}).n || 0;
+      const e = log.open[id] || { site: s.site, video: s.video, language: s.language, start: Math.round(s.start) + part, seconds: 0 };
+      maybe = true;
       e.seconds = Math.min(MAX_SESSION, e.seconds + Math.min(s.seconds, MAX_SPAN));
       e.at = env.now();
       if (typeof tabId === 'number') e.tab = tabId;
@@ -119,13 +129,13 @@
   // for STALE_MS end here. -> {sent: n, kept: n}
   let sending = false;
   async function flush(env) {
-    if (sending) return { sent: 0, kept: 0 };
+    if (sending || !maybe) return { sent: 0, kept: 0 };
     sending = true;
     try {
       const now = env.now();
       const batch = await env.locked(async () => {
         const got = await env.get('watchLog');
-        if (!got) return null;
+        if (!got) { maybe = false; return null; }
         const log = Object.assign(fresh(), got);
         let changed = false;
         for (const id of Object.keys(log.open)) {
@@ -133,7 +143,11 @@
         }
         const keep = log.done.filter((d) => now - (d.ended || 0) <= KEEP_MS);
         if (keep.length !== log.done.length) { log.done = keep; changed = true; }
+        for (const id of Object.keys(log.closed)) {
+          if (now - (log.closed[id].at || 0) > KEEP_MS && !log.open[id]) { delete log.closed[id]; changed = true; }
+        }
         if (changed) await env.set('watchLog', log);
+        if (!log.done.length && !Object.keys(log.open).length) maybe = false;
         if (!log.done.length || now < log.retryAt) return null;
         return log.done.slice(0, BATCH).map(({ ended, ...d }) => d); // (when it ended stays here)
       });
@@ -160,8 +174,20 @@
     }
   }
 
+  // Chrome started afresh: no tab from before is open under its old id, so every open session ended (a restored tab's
+  // page starts its own).
+  async function restarted(env) {
+    return env.locked(async () => {
+      const log = await env.get('watchLog');
+      if (!log || !log.open || !Object.keys(log.open).length) return false;
+      for (const id of Object.keys(log.open)) close(log, id, env.now());
+      await env.set('watchLog', log);
+      return true;
+    });
+  }
+
   const api = { EVENTS, MAX_SPAN, MAX_SESSION, MIN_SECONDS, LANGS, STALE_MS, KEEP_MS, KEPT, BATCH, RETRY_MS, RETRY_MAX,
-    counting, meter, played, tabGone, flush };
+    counting, meter, played, tabGone, flush, restarted };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiWatchLog = Object.freeze(api);
 })(typeof self !== 'undefined' ? self : globalThis);
