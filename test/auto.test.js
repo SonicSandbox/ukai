@@ -261,14 +261,19 @@ test('the press records the episode the window opened on first, then the rest as
   assert.deepStrictEqual(A.order([], 2), []);
 });
 
-test('the words on the waiting page: how many, the one press, the shortcut when there is one, how to skip', () => {
-  const t = A.noticeText([job(2, 5), job(3, 7)], 'Alt+Shift+S');
-  assert.match(t, /2 episodes wait for clips \(12 lines\)/);
-  assert.match(t, /Click the Ukai icon in this window's toolbar \(or click into this window, then press Alt\+Shift\+S\) once/);
-  assert.match(t, /Close this window to skip/);
-  const one = A.noticeText([job(2, 1)], '');
-  assert.match(one, /1 episode waits for clips \(1 line\)/);
-  assert.ok(!one.includes('or press'));
+test('the words on the waiting page say only what to click (one short line)', () => {
+  const t = A.noticeText();
+  assert.match(t, /Click the Ukai icon in this window's toolbar/);
+  assert.ok(t.length <= 60, 'one short line: ' + t.length);
+  assert.ok(!/episode|line|skip|shortcut/i.test(t), 'nothing but what to click: ' + t);
+});
+
+test('the option as it holds: Surasura\'s say (hello\'s auto_record) wins when it gives one, else Ukai\'s own tick', () => {
+  assert.strictEqual(A.on(false, true), true);
+  assert.strictEqual(A.on(true, false), false);
+  assert.strictEqual(A.on(true, null), true); // null: leave it to Ukai
+  assert.strictEqual(A.on(true, undefined), true); // an older Surasura sends none
+  assert.strictEqual(A.on(undefined, null), false); // off by default
 });
 
 test('Record by itself never leaves his player: nothing in it presses a back control', () => {
@@ -278,4 +283,24 @@ test('Record by itself never leaves his player: nothing in it presses a back con
     const s = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
     assert.ok(!/op:\s*'leave'|SurasuraLeave|leavePlayers/.test(s), f + ' reaches the back control');
   }
+});
+
+test('a run that left an episode\'s lines waiting (its player would not play) is a miss: a broken episode is not opened every 10 minutes', async () => {
+  const w = world({ store: { autoBackoff: { misses: 0, nextAt: 0 } } });
+  w.store.auto = { tabId: 50, windowId: 90, job: 2, opened: w.clock, started: true };
+  const r = { status: 'done', results: [{ job: 2, status: 'stuck', recorded: 0, failed: [], left: 12 }, { job: 3, status: 'done', recorded: 3, failed: [] }] };
+  assert.strictEqual((await A.windowGone(w.env, 90, r)).misses, 1);
+});
+
+test('Surasura says off (hello\'s auto_record false): no look asks for jobs, even with Ukai\'s own box ticked', async () => {
+  const w = world({ store: { autoRecord: true, surasuraAuto: false } });
+  assert.strictEqual(await A.tick(w.env), 'off');
+  assert.ok(!w.did.some((d) => d[0] === 'jobs'));
+});
+
+test('Surasura says on: the window opens though Ukai\'s own box is not ticked; null leaves it to the box', async () => {
+  const w = world({ store: { autoRecord: false, surasuraAuto: true } });
+  assert.strictEqual(await A.tick(w.env), 'opened');
+  const w2 = world({ store: { autoRecord: false, surasuraAuto: null } });
+  assert.strictEqual(await A.tick(w2.env), 'off');
 });

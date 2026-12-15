@@ -6,7 +6,8 @@
 //
 // env = {
 //   now() -> ms,
-//   get(key), set(key, value), remove(key)   // 'autoRecord' (the option), 'autoBackoff' {misses, nextAt}, 'auto' (the window)
+//   get(key), set(key, value), remove(key)   // 'autoRecord' (the option), 'surasuraAuto' (Surasura's say, hello's
+//                                            // auto_record), 'autoBackoff' {misses, nextAt}, 'auto' (the window)
 //   token() -> string|null, jobs(token) -> {status, jobs}
 //   players() -> [tab]       // the learner's tabs holding a player (Ukai's own excluded)
 //   busy() -> bool           // a batch or season walk runs, or one of Ukai's own windows is open
@@ -23,6 +24,9 @@
   const IGNORED_AFTER = 10 * MIN; // a window nobody pressed is closed after this long
   const AFTER_RUN = 10 * MIN; // after a finished run: Surasura makes the cards; new picks can wait this long
   const BACKOFF = [30 * MIN, 2 * 60 * MIN, 8 * 60 * MIN]; // after the 1st, 2nd, 3rd+ window closed, ignored or cut short
+
+  // the option as it holds: Surasura's say when it gives one (hello's auto_record true / false), else Ukai's own tick
+  const on = (local, surasura) => (typeof surasura === 'boolean' ? surasura : !!local);
 
   const backoffMs = (misses) => BACKOFF[Math.min(Math.max(misses, 1), BACKOFF.length) - 1];
 
@@ -75,7 +79,7 @@
       }
       return 'waiting';
     }
-    if (!(await env.get('autoRecord'))) return 'off';
+    if (!on(await env.get('autoRecord'), await env.get('surasuraAuto'))) return 'off';
     const b = await env.get('autoBackoff');
     if (b && env.now() < b.nextAt) return 'later';
     const token = await env.token();
@@ -106,7 +110,9 @@
     if (!w || w.windowId !== windowId) return null;
     await env.remove('auto');
     if (w.forPlayer) return (await env.get('autoBackoff')) || { misses: 0, nextAt: 0 };
-    if (w.started && result && result.status === 'done') {
+    // a run that left an episode's lines waiting (its player would not play) is not a clean run: a miss, so a broken
+    // episode is not opened again every 10 minutes
+    if (w.started && result && result.status === 'done' && !(result.results || []).some((x) => x.status === 'stuck')) {
       const next = { misses: 0, nextAt: env.now() + AFTER_RUN };
       await env.set('autoBackoff', next);
       return next;
@@ -137,16 +143,12 @@
     return f ? [f].concat(jobs.filter((x) => x !== f)) : jobs.slice();
   }
 
-  // the words on the page of Ukai's window while it waits for the press
-  function noticeText(jobs, shortcut) {
-    const lines = jobs.reduce((n, x) => n + x.lines.length, 0);
-    const eps = jobs.length === 1 ? '1 episode waits' : jobs.length + ' episodes wait';
-    return `鵜 Ukai: ${eps} for clips (${lines} line${lines === 1 ? '' : 's'}). Click the Ukai icon in this window's toolbar` +
-      (shortcut ? ` (or click into this window, then press ${shortcut})` : '') + ' once: it records them all, muted, and closes this window. ' +
-      'Close this window to skip; Ukai asks again later.';
+  // the words on the page of Ukai's window while it waits for the click: only what to click
+  function noticeText() {
+    return '鵜 Click the Ukai icon in this window\'s toolbar ↗ to record';
   }
 
-  const api = { tick, windowGone, giveWay, pressed, order, noticeText, backoffMs, IGNORED_AFTER, AFTER_RUN };
+  const api = { tick, windowGone, giveWay, pressed, order, noticeText, on, backoffMs, IGNORED_AFTER, AFTER_RUN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraAuto = api;
 })(typeof self !== 'undefined' ? self : globalThis);

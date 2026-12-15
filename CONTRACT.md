@@ -9,6 +9,11 @@ program holds 27631. The extension finds it with `GET /v1/hello` (tried on 27631
 ## GET /v1/hello
 → `200 {"app": "surasura", "version": "<x.y.z>", "contract": 1, "languages": ["ja", "zh"]}`
 
+Optional (since Ukai's *Record by itself*): `"auto_record": true | false | null`. Surasura's own Settings decide the
+option for Ukai: `true` on, `false` off; `null` or a missing field leaves it to Ukai's own setting. Ukai keeps the last
+answer it heard (also over a browser restart), shows its box as "set in Surasura" while it is `true` / `false`, and
+starts its back-off afresh when it turns `true`. No new call: Ukai already asks `hello` every minute and on each popup.
+
 ## Pairing (replaces copying a token)
 `POST /v1/pair` (body `{"version": "<manifest version>"}`, no token) → `{"pair": "<id>", "code": "<4 digits>", "wait_s": 600}`;
 Surasura's window asks *Allow Ukai to send to Surasura?* and shows the same code. The extension shows the code and

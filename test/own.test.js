@@ -20,6 +20,7 @@ function loadBackground() {
     storage: {
       session: { get: async (k) => (k in session ? { [k]: session[k] } : {}), set: async (v) => Object.assign(session, v), remove: async () => {} },
       local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+      onChanged: { addListener: () => {} },
     },
     runtime: {
       getManifest: () => ({ version: '0.2.0', host_permissions: ['*://*.netflix.com/*'], content_scripts: [] }),

@@ -198,18 +198,11 @@ test('(b) in the offscreen document (no chrome.storage) a 401 asks the backgroun
 });
 
 // ---- (c) the Connect box: the lost-token line only after a 401 removed a token ----
-function fakeDocument() {
-  const mk = (tag) => {
-    const e = { tagName: tag, children: [], hidden: false, className: '', textContent: '', disabled: false };
-    e.replaceChildren = (...c) => { e.children = c; };
-    return e;
-  };
-  const box = mk('div');
-  return { box, document: { getElementById: (id) => (id === 'pair' ? box : null), createElement: mk } };
-}
+const { makeDom, loadHint, words, hintOf } = require('./fakedom.js');
 
 async function openPopup(storage, sent = [], reply = { status: 'asked' }) {
-  const { box, document } = fakeDocument();
+  const { document, els } = makeDom();
+  const box = document.getElementById('pair');
   const chrome = {
     storage,
     runtime: { getManifest: () => ({ version: '0.2.0' }), sendMessage: async (m) => { sent.push(m); return reply; } },
@@ -218,6 +211,7 @@ async function openPopup(storage, sent = [], reply = { status: 'asked' }) {
   ctx.self = ctx;
   ctx.self.SurasuraDelivery = D;
   vm.createContext(ctx);
+  loadHint(ctx);
   vm.runInContext(read('popup/pair.js') + '\nself.pair = initPair();', ctx, { filename: 'pair.js' });
   await settle(() => false);
   return { box, pair: ctx.pair, sent };
@@ -233,7 +227,11 @@ test('(c) first run: /v1/jobs answers 401 to no token, and the box is the plain 
   p.pair.need(); // what the mining box does on badtoken
   await settle(() => false);
   assert.strictEqual(p.box.hidden, false);
-  assert.ok(!lines(p.box).some((l) => l.className === 'bad'), 'no "went wrong" line before any pairing: ' + JSON.stringify(lines(p.box).map((l) => l.textContent)));
+  assert.ok(!lines(p.box).some((l) => /bad/.test(l.className)), 'no "went wrong" line before any pairing: ' + JSON.stringify(lines(p.box).map((l) => l.textContent)));
+  // short words, the how behind the ?
+  const first = lines(p.box)[0];
+  assert.strictEqual(words(first), '🔗 Connect to Surasura');
+  assert.match(hintOf(first), /Allow in Surasura/);
   assert.ok(p.box.children.some((c) => c.tagName === 'button' && c.textContent === 'Connect'));
 });
 
@@ -244,7 +242,7 @@ test('(c) a token Surasura refused: the box says so, and comes up by itself', as
   assert.strictEqual(p.box.hidden, true);
   await D.getJobs('old', fake(401));
   await settle(() => !p.box.hidden);
-  assert.ok(lines(p.box).some((l) => l.className === 'bad' && l.textContent === 'Surasura does not know this extension any more. Connect again.'));
+  assert.ok(lines(p.box).some((l) => /bad/.test(l.className) && words(l) === '🔗 Surasura doesn\'t know Ukai any more: connect again'));
 });
 
 test('(a) the popup only shows the code: it starts the wait in the background and draws what storage holds', async (t) => {
@@ -264,7 +262,7 @@ test('(e) Surasura\'s window is closed: the popup says to open it', async (t) =>
   withChrome(t, { storage });
   const p = await openPopup(storage, [], { status: 'closed' }); // the background's pairAsk got 503 closed
   p.box.children.find((c) => c.textContent === 'Connect').onclick();
-  await settle(() => lines(p.box).some((l) => l.className === 'bad'));
-  assert.ok(lines(p.box).some((l) => l.className === 'bad' && l.textContent === 'Open Surasura\'s window, then press Connect.'),
+  await settle(() => lines(p.box).some((l) => /bad/.test(l.className)));
+  assert.ok(lines(p.box).some((l) => /bad/.test(l.className) && words(l) === 'Open Surasura\'s window, then press Connect'),
     JSON.stringify(lines(p.box).map((l) => l.textContent)));
 });

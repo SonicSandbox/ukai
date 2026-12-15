@@ -8,7 +8,7 @@
   #probeOut img,#probeOut audio{width:100%;margin-top:4px}
   /* probe:end */
 </style>
-<div class="brand"><img src="../icons/icon-32.png" alt=""><i>鵜</i><b>Ukai</b><span>to Surasura</span></div>
+<div class="brand"><img src="../icons/icon-32.png" alt=""><i>鵜</i><b>Ukai</b><span>to Surasura</span><button id="opts" class="icon" data-hint="Settings" aria-label="Settings">⚙</button></div>
 <div class="page">
 <div id="pair" hidden></div>
 <div id="yt" hidden></div>
@@ -22,13 +22,12 @@
     <label>Show <input id="show" placeholder="(empty for a film)"></label>
     <div class="row"><label>Season <input id="season" type="number" min="0"></label>
     <label>Episode <input id="episode" type="number" min="0"></label></div>
-    <div id="detected" class="muted"></div>
+    <p id="detected" class="line muted"></p>
     <button id="send">Send to Surasura</button>
-    <button id="seasonBtn" hidden>Send the whole season (experimental)</button>
+    <button id="seasonBtn" hidden></button>
   </section>
   <div id="msg" hidden></div>
   <div id="queue" class="muted"></div>
-  <a href="#" id="opts">Settings</a>
 </div>
 <!-- probe:start -->
 <hr>
@@ -40,6 +39,7 @@
 </details>
 <!-- probe:end -->
 </div>
+<script src="../ui/hint.js"></script>
 <script src="../src/debug.js"></script>
 <script src="../src/delivery.js"></script>
 <script src="../src/youtube.js"></script>

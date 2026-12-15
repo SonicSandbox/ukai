@@ -3,6 +3,7 @@ async function initMining(tab, st) {
   const box = document.getElementById('mining');
   const D = self.SurasuraDelivery;
   const A = self.SurasuraAuto;
+  const Q = self.UkaiHint;
   // the box is drawn again only when what it shows changed (a click on a checkbox or a pressed button is kept)
   let shown = null;
   const say = (html, key) => {
@@ -17,35 +18,58 @@ async function initMining(tab, st) {
   // the tabs Ukai opened itself (background keeps this in session storage)
   const ownIds = Object.keys((await chrome.storage.session.get('own').catch(() => ({}))).own || {}).map(Number);
   const isOwn = !!tab && ownIds.includes(tab.id);
-  // the window Ukai opened by itself (Record by itself): this press, the one Chrome needs, starts it all
-  const auto = (await chrome.storage.session.get('auto').catch(() => ({}))).auto;
-  let autoStart = isOwn && !!auto && auto.tabId === tab.id && !auto.started;
+  // a window of Ukai's waiting for its one click: Record by itself's (`auto`) or Record now's (`armed`). This press,
+  // the one Chrome needs to let Ukai record that tab, starts it all: no second press.
+  const { auto, armed } = await chrome.storage.session.get(['auto', 'armed']).catch(() => ({}));
+  const first = isOwn && auto && auto.tabId === tab.id && !auto.started ? auto.job
+    : isOwn && armed && armed.tabId === tab.id ? armed.job : undefined;
+  let autoStart = first !== undefined;
 
   let note = null; // what to do next, kept on screen (the box is drawn again every few seconds)
 
   // the recorder answers at once when it is there; never waited on for good (the box would never be drawn)
   const offStatus = () => D.bounded(chrome.runtime.sendMessage({ to: 'offscreen', type: 'status' }), 5000).catch(() => null);
 
+  // the last run's result: shown for RESULT_MS after it ended, until its × is pressed (`resultSeen`, session storage)
+  const RESULT_MS = 5 * 60 * 1000;
+  const fresh = async (bs) => {
+    if (!(bs && bs.state === 'finished' && bs.at && Date.now() - bs.at < RESULT_MS)) return false;
+    const { resultSeen } = await chrome.storage.session.get('resultSeen').catch(() => ({}));
+    return resultSeen !== bs.at;
+  };
+
   // -> the ms until the next look (it keeps looking while the popup is open: nothing needs opening again)
   async function render() {
+    if (starting) return 1000; // the start's own words stay until the recorder answers (never "Record N clips" meanwhile)
     const bs = await offStatus();
     if (bs && bs.state === 'running') { renderRunning(bs); return 1000; }
     const { token } = await chrome.storage.local.get('token');
     const j = await D.getJobs(token, fetch);
-    const key = JSON.stringify([bs && bs.state, bs && bs.state === 'finished' ? bs.result : null, j.status,
-      (j.jobs || []).map((x) => [x.job, x.lines.length])]);
+    const res = (await fresh(bs)) ? bs : null;
+    const key = JSON.stringify([bs && bs.state, res && res.at, j.status, (j.jobs || []).map((x) => [x.job, x.lines.length]), note, startErr]);
     if (key === shown) return 2000;
-    renderIdle(bs, j, token, key);
+    renderIdle(res, j, token, key);
     return 2000;
   }
 
   // capture this tab (the press just made allows it) and hand the batch to the offscreen recorder
+  // (a start that failed says why at the top of the box until the next press: `startErr`)
+  let starting = false, startErr = null;
   async function start(order, token) {
+    starting = true;
+    startErr = null;
+    try { startErr = await startNow(order, token); } catch (e) { startErr = ['✗ Couldn\'t start', String((e && e.message) || e)]; }
+    starting = false;
+    shown = null;
+    render();
+  }
+  // -> null, or [words, why] when it did not start
+  async function startNow(order, token) {
     let streamId;
     try {
       streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
     } catch (e) {
-      return say([el('p', 'Could not start capturing this tab: ' + e.message, { className: 'bad' })]);
+      return ['✗ Couldn\'t record this tab', e.message];
     }
     let r;
     try {
@@ -54,27 +78,47 @@ async function initMining(tab, st) {
         windowId: tab.windowId, // Ukai's own window: closed afterwards
       }, 20000);
     } catch (e) {
-      return say([el('p', 'Could not start: ' + bgWhy(e), { className: 'bad' })]);
+      return ['✗ Couldn\'t start', bgWhy(e)];
     }
-    if (!r || !r.ok) return say([el('p', 'Could not start: ' + ((r && r.why) || 'no answer'), { className: 'bad' })]);
-    shown = null;
-    render();
+    if (!r || !r.ok) return ['✗ Couldn\'t start', (r && r.why) || 'no answer'];
+    return null;
   }
 
-  function renderIdle(bs, j, token, key) {
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + 's'}`;
+
+  // the result as one line (its reasons behind the ?) with a × that puts it away
+  function resultRow(bs) {
+    const d = describe(bs.result);
+    const row = el('div', '', { className: 'result ' + d.cls });
+    const words = el('span', d.text);
+    if (d.hint) words.append(Q.mark(d.hint));
+    const x = el('button', '×', { className: 'x' });
+    x.dataset.hint = 'Close';
+    x.setAttribute('aria-label', 'Close');
+    x.onclick = async () => {
+      Q.hide();
+      await chrome.storage.session.set({ resultSeen: bs.at }).catch(() => {});
+      shown = null;
+      render();
+    };
+    row.append(words, x);
+    return row;
+  }
+
+  function renderIdle(res, j, token, key) {
     const parts = [];
     if (autoStart && j.status === 'ok' && j.jobs.length) {
       autoStart = false; // once
-      say([el('h3', 'Mining'), el('p', `Recording ${j.jobs.length} episode(s) by itself…`)]);
-      start(A.order(j.jobs, auto.job), token);
+      say([Q.line(`🎬 Recording ${plural(j.jobs.length, 'episode')}…`)]);
+      start(A.order(j.jobs, first), token);
       return;
     }
-    if (bs && bs.state === 'finished') parts.push(el('p', describe(bs.result), { className: 'ok' }));
+    if (startErr) parts.push(Q.line(startErr[0], startErr[1], 'bad'));
+    if (res) parts.push(resultRow(res));
     if (j.status === 'badtoken') {
       // never hidden: a token Surasura no longer knows would leave episodes waiting with nothing said
       if (self.ukaiPair) self.ukaiPair.need(); // the Connect box at the top asks again
-      parts.push(el('h3', 'Mining'));
-      parts.push(el('p', 'Surasura doesn\'t know this extension. Press Connect at the top of this window.', { className: 'bad' }));
+      parts.push(Q.line('🔗 Surasura doesn\'t know Ukai: press Connect above', 'Episodes may be waiting for clips.', 'bad'));
       return say(parts, key);
     }
     if (j.status !== 'ok' || !j.jobs.length) {
@@ -83,22 +127,22 @@ async function initMining(tab, st) {
       return;
     }
     const lines = j.jobs.reduce((n, x) => n + x.lines.length, 0);
-    parts.push(el('h3', 'Mining'));
-    parts.push(el('p', `${j.jobs.length} episode(s) wait: ${lines} lines.`));
     const here = isOwn && st && j.jobs.find((x) => x.site === st.site && x.video_id === st.videoId);
-    if (note && !isOwn) parts.push(el('p', note, { className: 'ok' }));
     if (isOwn && !here) {
-      parts.push(el('p', `This is Ukai's own window, but no waiting episode matches this page (page: ${st ? st.site + ' ' + st.videoId : 'not readable yet'}; waiting: ${j.jobs.map((x) => x.site + ' ' + x.video_id).join(', ')}). Wait for the player to load, then open Ukai again.`, { className: 'bad' }));
+      parts.push(Q.line('⏳ This page isn\'t a waiting episode yet', `Wait for the player to load, then open Ukai again. Page: ${st ? st.site + ' ' + st.videoId : 'not readable yet'}; waiting: ${j.jobs.map((x) => x.site + ' ' + x.video_id).join(', ')}.`, 'bad'));
     }
     if (here) {
+      // Ukai's window opened by hand or after a failed start: one press records them all
       const others = j.jobs.filter((x) => x !== here);
+      parts.push(Q.line(`🎬 ${plural(j.jobs.length, 'episode')} · ${plural(lines, 'line')}`));
       const cb = el('input', '', { type: 'checkbox', id: 'cont', checked: true });
       if (others.length) {
-        const lab = el('label', ` also continue with the other ${others.length} episode(s) in this window`);
+        const lab = el('label', ` + the other ${plural(others.length, 'episode')}`, { className: 'check' });
         lab.prepend(cb);
         parts.push(lab);
       }
-      const b = el('button', `Record ${here.lines.length} clips for "${here.title}"`);
+      const b = el('button', `Record ${plural(here.lines.length, 'clip')}`);
+      b.dataset.hint = here.title;
       b.onclick = async () => {
         b.disabled = true;
         await start([here].concat(others.length && cb.checked ? others : []), token);
@@ -106,34 +150,35 @@ async function initMining(tab, st) {
       parts.push(b);
     } else {
       const j0 = j.jobs[0];
-      parts.push(el('p', 'Ukai records in a small window of its own, muted. Netflix and Disney+ allow only one playing video: ' +
-        'a Netflix video open in your tab is left for you first (its own back arrow). You press the Ukai icon once in that window.', { className: 'muted' }));
+      parts.push(Q.line(`🎬 ${plural(j.jobs.length, 'episode')} · ${plural(lines, 'line')}`,
+        'Ukai records the picked lines muted, in a small window of its own. Netflix and Disney+ play one video at a time: ' +
+        'a Netflix video in your tab is left first (its own back arrow). Then one click on Ukai\'s icon in that window starts it.'));
+      if (note && !isOwn) parts.push(Q.line(note[0], note[1], 'ok'));
       const b = el('button', 'Record now');
       b.onclick = async () => {
         const H = self.SurasuraHosts;
         // a job's address comes from Surasura: only ever open it on one of this extension's own sites
         if (!H.isSiteUrl(j0.url, H.siteHosts(chrome.runtime.getManifest()))) {
-          return say([el('p', 'Surasura sent an address that is not one of the sites Ukai works on, so it was not opened.', { className: 'bad' })]);
+          return say([Q.line('✗ Not opened: not a site Ukai works on', 'Surasura sent an address that is not one of the sites Ukai works on.', 'bad')]);
         }
         const open = H.watchTabs(await chrome.tabs.query({ url: ['*://*.netflix.com/*', '*://*.disneyplus.com/*'] }), ownIds);
         if (open.length) {
           // his press: Ukai presses the player's own back arrow in his tab (no reload), then goes on
           b.disabled = true;
-          say([el('h3', 'Mining'), el('p', 'Leaving your video (the player\'s own back arrow)…')]);
+          say([Q.line('↩ Leaving your video…', 'Ukai presses the player\'s own back arrow (no reload).')]);
           const lv = await self.SurasuraLeave.leavePlayers(open, self.SurasuraLeave.chromeEnv(chrome, H));
           b.disabled = false;
           if (!lv.ok) {
-            return say([el('h3', 'Mining'), el('p', 'You have a video open (' + open.length + ' tab' + (open.length > 1 ? 's' : '') +
-              ') and Ukai could not leave it for you (' + lv.why + '). Netflix lets only one play, so go back from the player ' +
-              'to the browse page, then press Record now again.', { className: 'bad' }), b]);
+            return say([Q.line('⚠ Go back to the browse page first', `Ukai couldn't leave your video (${lv.why}). Netflix plays one video at a time: ` +
+              `go back from the player in your tab${open.length > 1 ? 's' : ''}, then press Record now again.`, 'bad'), b]);
           }
         }
         let r;
-        try { r = await toBackground({ type: 'openOwn', url: j0.url }, 20000); } catch (e) {
-          return say([el('p', 'Could not open the window: ' + bgWhy(e), { className: 'bad' })]);
+        try { r = await toBackground({ type: 'openOwn', url: j0.url, job: j0.job }, 20000); } catch (e) {
+          return say([Q.line('✗ Couldn\'t open the window', bgWhy(e), 'bad')]);
         }
-        if (!r || r.error) return say([el('p', 'Could not open the window: ' + ((r && r.error) || 'no answer'), { className: 'bad' })]);
-        note = 'Ukai opened its own window. Go to that window and click the Ukai icon THERE (one press), then press "Record N clips".';
+        if (!r || r.error) return say([Q.line('✗ Couldn\'t open the window', (r && r.error) || 'no answer', 'bad')]);
+        note = ['👉 Click Ukai\'s icon in the new window', 'Chrome lets Ukai record a tab only after a click on its icon in that tab\'s window. That click starts the recording.'];
         shown = null;
         render();
       };
@@ -146,36 +191,43 @@ async function initMining(tab, st) {
   function renderRunning(bs) {
     const p = bs.progress || {};
     const season = p.kind === 'season';
-    const text = season ? `Season walk: episode ${p.i} of ${p.n} (${p.title}), ${p.done} sent` : p.opening ? `Opening "${p.title}"…`
-      : `Episode ${p.jobIndex || 1} of ${p.jobs || 1}: line ${p.line || 0} of ${p.lines || 0} (${p.recorded || 0} recorded, ${p.failed || 0} failed)`;
-    if (shown === 'running' && line) { line.textContent = text; return; }
-    line = el('p', text);
+    const text = season ? `📺 Season walk · ${p.i}/${p.n} · ${p.done} sent` : p.opening ? `🎬 Opening ${p.title}…`
+      : `🎬 ${p.jobs > 1 ? `${p.jobIndex}/${p.jobs} · ` : ''}line ${p.line || 0}/${p.lines || 0}${p.again ? ' · again' : ''} · ✓${p.recorded || 0} ✗${p.failed || 0}`;
+    if (shown === 'running' && line) { line.firstChild.textContent = text; return; }
+    line = Q.line(text, season ? 'Keep Ukai\'s window open. You can close this popup.'
+      : 'Ukai\'s small window works by itself: don\'t close it, and don\'t start a video on Netflix meanwhile. You can close this popup.');
     const stop = el('button', 'Stop');
     stop.onclick = () => { chrome.runtime.sendMessage({ to: 'offscreen', type: 'stop' }).catch(() => {}); stop.disabled = true; };
-    say([el('h3', season ? 'Season walk' : 'Mining'), line,
-      el('p', season ? 'Keep this tab open. You can close this popup.' : 'Ukai\'s own window works by itself (a small window). Don\'t close it and don\'t start a video on Netflix meanwhile. You can close this popup.', { className: 'muted' }), stop],
-    'running');
+    say([line, stop], 'running');
   }
 
+  // -> {text, hint, cls}: one short line, the reasons behind the ?
   function describe(r) {
     if (r.kind === 'season') {
       const ok = r.results.filter((x) => x.ok).length;
       const bad = r.results.filter((x) => !x.ok).map((x) => `${x.id}: ${x.why}`);
-      return `Season walk ${r.status}: ${ok} episode(s) sent` + (bad.length ? `, ${bad.length} failed (${bad.slice(0, 4).join('; ')})` : '') + (r.message ? '. ' + r.message : '') + '.';
+      const head = r.status === 'done' ? '✓' : r.status === 'stopped' ? '■ Stopped ·' : '⚠ Stopped ·';
+      return { text: `${head} season: ${ok} sent` + (bad.length ? ` · ${bad.length} failed` : ''),
+        hint: bad.slice(0, 4).concat(r.message ? [r.message] : []).join('\n'), cls: r.status === 'done' && !bad.length ? 'ok' : 'bad' };
     }
-    const done = (r.results || []).reduce((n, x) => n + x.recorded, 0);
-    const failed = (r.results || []).reduce((n, x) => n + x.failed.length, 0);
-    // say why, by reason (the same words go to Surasura in `done`)
+    const res = r.results || [];
+    const done = res.reduce((n, x) => n + x.recorded, 0);
+    const failed = res.reduce((n, x) => n + x.failed.length, 0);
+    const left = res.reduce((n, x) => n + (x.status === 'stuck' ? x.left || 0 : 0), 0);
+    // why, by reason (the same words go to Surasura in `done`)
     const why = {};
-    for (const x of r.results || []) for (const f of x.failed) why[f.why] = (why[f.why] || 0) + 1;
-    const reasons = Object.entries(why).map(([w, n]) => `${n} × ${w}`).join('; ');
-    const base = `${done} clip(s) recorded, ${failed} line(s) failed` + (reasons ? ` (${reasons}).` : '.');
-    if (r.status === 'done') return 'Finished. ' + base;
-    if (r.status === 'stopped') return 'Stopped. ' + base;
-    if (r.status === 'aborted') return 'Surasura did not answer (busy or closed) after several tries, so the batch was stopped. What it had got is kept; press Record now again to go on. ' + base;
-    if (r.status === 'needs-click') return r.message + ' ' + base;
-    if (r.status === 'ended') return 'Ukai\'s window or its capture was closed, so the recording stopped. Lines not done stay waiting: press Record now to go on. ' + base;
-    return 'Stopped by an error: ' + (r.message || '') + ' ' + base;
+    for (const x of res) if (x.status !== 'stuck') for (const f of x.failed) why[f.why] = (why[f.why] || 0) + 1;
+    const reasons = Object.entries(why).map(([w, n]) => `${n} × ${w}`);
+    if (left) reasons.push(`${plural(left, 'line')} still wait: the player wouldn't play. Record now tries again.`);
+    const base = `${plural(done, 'clip')}` + (failed ? ` · ${failed} failed` : '') + (left ? ` · ${left} wait` : '');
+    const go = 'Lines not done still wait: press Record now to go on.';
+    const w = (head, extra, cls) => ({ text: head + base, hint: [extra].concat(reasons).filter(Boolean).join('\n'), cls });
+    if (r.status === 'done') return w('✓ ', '', failed || left ? 'bad' : 'ok');
+    if (r.status === 'stopped') return w('■ Stopped · ', go, 'bad');
+    if (r.status === 'aborted') return w('⚠ Surasura stopped answering · ', 'It was busy or closed after several tries. What it got is kept. ' + go, 'bad');
+    if (r.status === 'needs-click') return w('⚠ Press Record now to go on · ', r.message, 'bad');
+    if (r.status === 'ended') return w('■ Window closed · ', 'Ukai\'s window or its capture was closed. ' + go, 'bad');
+    return w('⚠ Stopped by an error · ', r.message || '', 'bad');
   }
 
   (async function loop() {
@@ -184,5 +236,5 @@ async function initMining(tab, st) {
     try { wait = await render(); } catch (e) { /* the next look tries again */ }
     setTimeout(loop, wait);
   })();
-  return { refresh: () => { shown = null; return render(); } };
+  return { own: isOwn, refresh: () => { shown = null; return render(); } };
 }

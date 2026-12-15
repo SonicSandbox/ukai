@@ -86,7 +86,7 @@ async function startBatch(m) {
       navigate: (url) => relay({ type: 'navigate', tabId: m.tabId, url }),
       streamAlive: () => stream.getVideoTracks().some((t) => t.readyState === 'live'),
       player: {
-        seek: (t) => page('seek', { t }), play: () => page('play'), pause: () => page('pause'),
+        seek: (t) => page('seek', { t }), play: () => page('play'), pause: () => page('pause'), playVideo: () => page('playVideo'),
         hideUi: () => page('hideUi'), showUi: () => page('showUi'),
         state: () => page('state'),
       },
@@ -98,10 +98,10 @@ async function startBatch(m) {
     };
     const r = await W.runBatch(m.jobs, env);
     log('batch finished:', JSON.stringify(r));
-    status = { state: 'finished', result: r };
+    status = { state: 'finished', at: Date.now(), result: r };
   } catch (e) {
     log('batch failed:', e);
-    status = { state: 'finished', result: { status: 'error', message: String((e && e.message) || e), results: [] } };
+    status = { state: 'finished', at: Date.now(), result: { status: 'error', message: String((e && e.message) || e), results: [] } };
   } finally {
     // mute first: once the tracks stop, the tab's sound would come back to the speakers
     if (m.windowId) await relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {});
@@ -143,9 +143,9 @@ async function startSeason(m) {
   try {
     const r = await self.SurasuraSeason.walkSeason({ episodes: m.episodes, language: m.language }, env);
     log('season finished:', JSON.stringify(r));
-    status = { state: 'finished', result: { kind: 'season', status: r.status, results: r.results, message: r.message } };
+    status = { state: 'finished', at: Date.now(), result: { kind: 'season', status: r.status, results: r.results, message: r.message } };
   } catch (e) {
-    status = { state: 'finished', result: { kind: 'season', status: 'error', message: String((e && e.message) || e), results: [] } };
+    status = { state: 'finished', at: Date.now(), result: { kind: 'season', status: 'error', message: String((e && e.message) || e), results: [] } };
   } finally {
     if (m.windowId) relay({ type: 'closeWindow', windowId: m.windowId });
   }

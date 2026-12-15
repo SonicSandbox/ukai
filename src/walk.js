@@ -2,7 +2,8 @@
 // (player, recorder, api, clock) so it can be tested with fakes; offscreen/offscreen.js supplies the real ones.
 //
 // env = {
-//   player:   {seek(t), play(), pause(), state() -> {ok, t, paused, seeking, readyState, url, blocker}}
+//   player:   {seek(t), play(), pause(), state() -> {ok, t, paused, seeking, readyState, url, blocker, apiReady},
+//              playVideo()? -> {ok} | {error}  (the <video> element's own play(), the last try when the site's play does nothing)}
 //   recorder: {start() -> Promise, stop() -> Promise<{size}>}      (one clip at a time)
 //   api:      {postClip(job, n, blob, start, end) -> 'ok'|'gone'|'toolarge'|'abort', postDone(job, failed) -> bool}
 //   (postClip / postDone -> 'abort' / false while env.shouldStop() count as a Stop)
@@ -10,10 +11,14 @@
 // }
 (function (root) {
   const MAX_CLIP = 40 * 1024 * 1024;
-  const GIVE_UP_AFTER = 3; // consecutive failed lines in one job
+  const GIVE_UP_AFTER = 3; // consecutive failed lines in one job: the episode is opened again
+  const REOPENS = 2; // ... at most this often per job; then its lines are left waiting (never reported failed)
   const STOP = { stop: true };
   const ABORT = { abort: true };
   const END = { ended: true }; // Ukai's window / its capture is gone: stop, post nothing, the lines stay waiting
+  // a failure worth a second try at the end of the job (the player's moods), not one a second try repeats (a black
+  // picture, silence, a clip too large)
+  const TRANSIENT = /^(seek failed|play did not start|playback stalled|player blocked|timed out|error:)/;
 
   async function waitFor(env, pred, timeoutMs, step) {
     const t0 = env.now();
@@ -27,7 +32,36 @@
   }
 
   const blockerNote = (s) => (s && s.blocker ? ` (${s.blocker})` : '') +
-    (s && s.visibility ? ` [t=${Number(s.t).toFixed(1)}, readyState=${s.readyState}, page ${s.visibility}]` : '');
+    (s && s.visibility ? ` [t=${Number(s.t).toFixed(1)}${s.paused ? ', paused' : ''}, readyState=${s.readyState}, page ${s.visibility}]` : '');
+
+  const landed = (x, target) => x.ok && !x.seeking && x.readyState >= 3 && Math.abs(x.t - target) <= 3 && x;
+
+  // Play from `base` until the picture moves, in three bounded tries (15 s at most): the site's play; then, still
+  // paused, its play again, or, playing but not moving, a fresh seek and its play; last, the <video> element's own
+  // play(), whose refusal (an autoplay rule) is named. -> {s} | {why}
+  async function startPlaying(P, env, target, base) {
+    let refused = '';
+    for (let i = 0; i < 3; i++) {
+      if (i === 1) {
+        const x = await P.state().catch(() => null);
+        if (x && x.ok && !x.paused) {
+          await P.seek(target);
+          const s = await waitFor(env, async () => landed(await P.state(), target), 5000);
+          if (s) base = s.t;
+        }
+      }
+      if (i === 2 && P.playVideo) {
+        const r = await P.playVideo().catch((e) => ({ error: String((e && e.message) || e) }));
+        if (r && r.error) refused = ' (' + r.error + ')';
+      } else await P.play();
+      const s = await waitFor(env, async () => {
+        const x = await P.state();
+        return x.ok && !x.paused && !x.seeking && x.readyState >= 3 && x.t >= base + 0.15 && x;
+      }, i === 2 ? 4000 : 3000);
+      if (s) return { s };
+    }
+    return { why: 'play did not start' + refused + blockerNote(await P.state()) };
+  }
 
   async function recordLine(job, line, env) {
     // everything but the video is hidden from before the seek until the clip is done (also on failure / Stop)
@@ -45,18 +79,10 @@
     const endT = line.end + job.pad_after;
     await P.pause();
     await P.seek(target);
-    let s = await waitFor(env, async () => {
-      const x = await P.state();
-      return x.ok && !x.seeking && x.readyState >= 3 && Math.abs(x.t - target) <= 3 && x;
-    }, 15000);
+    const s = await waitFor(env, async () => landed(await P.state(), target), 15000);
     if (!s) return { why: 'seek failed' + blockerNote(await P.state()) };
-    const base = s.t;
-    await P.play();
-    s = await waitFor(env, async () => {
-      const x = await P.state();
-      return x.ok && !x.paused && !x.seeking && x.readyState >= 3 && x.t >= base + 0.15 && x;
-    }, 8000);
-    if (!s) return { why: 'play did not start' + blockerNote(await P.state()) };
+    const go = await startPlaying(P, env, target, s.t);
+    if (!go.s) return { why: go.why };
 
     await env.recorder.start();
     let recording = true;
@@ -94,29 +120,51 @@
     }
   }
 
-  // -> {status: 'done'|'stopped'|'aborted', recorded, failed:[{n,why}]}
+  async function tryLine(job, line, env) {
+    try {
+      return await recordLine(job, line, env);
+    } catch (e) {
+      if (e === STOP || e === ABORT || e === END) throw e;
+      return { why: 'error: ' + (e && e.message ? e.message : e) };
+    }
+  }
+
+  // -> {status: 'done'|'stopped'|'aborted'|'ended'|'stuck', recorded, failed:[{n,why}], left?}
+  // A failed line never ends the job early: 3 in a row open the episode again (twice at most), and the lines that
+  // failed for the player's moods get one more try at the end. A player that still won't play leaves the job 'stuck':
+  // no done is posted, so its lines (`left`) stay waiting at Surasura for the next run, never reported failed.
   async function walkJob(job, env, prog) {
-    const failed = [];
-    let recorded = 0, streak = 0;
+    let failed = [];
+    let recorded = 0, streak = 0, reopens = 0;
     const lines = job.lines;
+    const progress = (i, again) => env.onProgress(Object.assign({}, prog, { line: i + 1, lines: lines.length, recorded, failed: failed.length }, again ? { again: true } : {}));
     try {
       for (let i = 0; i < lines.length; i++) {
         if (env.shouldStop()) throw STOP;
         if (!env.streamAlive()) throw END; // window closed / capture ended: do not report the rest as failed
-        env.onProgress(Object.assign({}, prog, { line: i + 1, lines: lines.length, recorded, failed: failed.length }));
         if (streak >= GIVE_UP_AFTER) {
-          failed.push({ n: lines[i].n, why: `skipped after ${GIVE_UP_AFTER} failures in a row` });
-          continue;
+          const o = reopens < REOPENS ? await openJob(job, env, true) : { ok: false };
+          if (o.fatal) throw END;
+          if (!o.ok) return { status: 'stuck', recorded, failed, left: lines.length - i + failed.length };
+          reopens++;
+          streak = 0;
         }
-        let r;
-        try {
-          r = await recordLine(job, lines[i], env);
-        } catch (e) {
-          if (e === STOP || e === ABORT || e === END) throw e;
-          r = { why: 'error: ' + (e && e.message ? e.message : e) };
-        }
+        progress(i);
+        const r = await tryLine(job, lines[i], env);
         if (r.ok) { if (!r.gone) recorded++; streak = 0; }
         else { failed.push({ n: lines[i].n, why: r.why }); streak++; }
+      }
+      // one more try for the lines the player's moods failed (bounded: one pass)
+      const again = failed.filter((f) => TRANSIENT.test(f.why));
+      for (let k = 0; k < again.length; k++) {
+        if (env.shouldStop()) throw STOP;
+        if (!env.streamAlive()) throw END;
+        progress(lines.length - 1, true);
+        const r = await tryLine(job, lines.find((l) => l.n === again[k].n), env);
+        if (r.ok) {
+          if (!r.gone) recorded++;
+          failed = failed.filter((f) => f !== again[k]);
+        }
       }
     } catch (e) {
       if (e === STOP) return { status: 'stopped', recorded, failed };
@@ -128,18 +176,18 @@
     return { status: 'done', recorded, failed };
   }
 
-  // Make the tab show this job's video, paused. -> {ok} | {ok:false, why, fatal?}
-  async function openJob(job, env) {
+  // Make the tab show this job's video, paused. `fresh`: load the page again even when it shows it (a player that
+  // stopped playing). Waits for the site's player too, also when the page already shows the episode: the one click
+  // can start a run a second after Ukai's window opened, before Netflix's player answers. -> {ok} | {ok:false, why, fatal?}
+  async function openJob(job, env, fresh) {
     const P = env.player;
-    let s = await P.state().catch(() => ({ ok: false }));
-    if (!(s.ok && s.url && s.url.includes(job.video_id))) {
-      await env.navigate(job.url);
-      s = await waitFor(env, async () => {
-        const x = await P.state().catch(() => ({ ok: false }));
-        return x.ok && x.url.includes(job.video_id) && x.readyState >= 2 && x;
-      }, 45000, 500);
-      if (!s) return { ok: false, why: 'the player did not start (profile, sign-in or "still watching" screen?)' };
-    }
+    const s0 = await P.state().catch(() => ({ ok: false }));
+    if (fresh || !(s0.ok && s0.url && s0.url.includes(job.video_id))) await env.navigate(job.url);
+    const s = await waitFor(env, async () => {
+      const x = await P.state().catch(() => ({ ok: false }));
+      return x.ok && x.url.includes(job.video_id) && x.readyState >= 2 && x.apiReady !== false && x;
+    }, 45000, 500);
+    if (!s) return { ok: false, why: 'the player did not start (profile, sign-in or "still watching" screen?)' };
     if (!env.streamAlive()) {
       await P.pause().catch(() => {}); // the new episode may already be playing (autoplay): quiet it
       return { ok: false, fatal: true, why: 'the capture ended when the page changed' };
@@ -196,7 +244,8 @@
       }
       const r = await walkJob(job, env, prog);
       if (r.status !== 'ended') await goBack(env, o.was);
-      results.push({ job: job.job, status: r.status, recorded: r.recorded, failed: r.failed });
+      results.push(Object.assign({ job: job.job, status: r.status, recorded: r.recorded, failed: r.failed }, r.left ? { left: r.left } : {}));
+      if (r.status === 'stuck') continue; // its lines wait at Surasura; the next episode may play
       if (r.status !== 'done') return { status: r.status, results };
     }
     return { status: 'done', results };

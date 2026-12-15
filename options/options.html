@@ -8,16 +8,14 @@
 <div class="page">
 <section>
 <h2>Surasura</h2>
-<p id="state" class="muted"></p>
-<p class="muted">Connecting is done in Ukai's popup: press <b>Connect</b>, then <b>Allow</b> in Surasura. The key it gives
-is stored only in this browser and sent only to <code>127.0.0.1:27631</code>.</p>
+<p id="state" class="line"></p>
 <button id="forget">Disconnect</button> <span id="msg" class="ok"></span>
 </section>
 <section>
 <h2>Clips</h2>
-<label class="check"><input type="checkbox" id="autoRecord"> Record by itself when episodes wait</label>
-<p class="muted">Ukai opens its own window when Surasura waits for clips, never while you have a video open. One click on
-Ukai's icon there records them all.</p>
+<label class="check"><input type="checkbox" id="autoRecord"><span id="autoLabel">🎬 Record by itself</span></label>
 </section>
 </div>
+<script src="../ui/hint.js"></script>
+<script src="../src/delivery.js"></script>
 <script src="options.js"></script>

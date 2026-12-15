@@ -2,12 +2,14 @@ const $ = (id) => document.getElementById(id);
 const D = self.SurasuraDelivery;
 let tab, st, meta, mining;
 
+const Q = self.UkaiHint;
+// [words, class, the ? line]
 const WORDS = {
-  added: ['Added to your Surasura library.', 'ok'],
-  exists: ['Already in your Surasura library.', 'ok'],
-  offline: ['Surasura is not running. Kept here; it will be sent when Surasura starts.', 'bad'],
-  busy: ['Surasura is busy. Kept here; it will be sent again soon.', 'bad'],
-  badtoken: ['Not connected to Surasura yet. Press Connect above. Kept here until it works.', 'bad'],
+  added: ['✓ Added to Surasura', 'ok'],
+  exists: ['✓ Already in Surasura', 'ok'],
+  offline: ['⏳ Surasura isn\'t running: kept here', 'bad', 'Sent by itself when Surasura starts.'],
+  busy: ['⏳ Surasura is busy: kept here', 'bad', 'Sent again by itself in a moment.'],
+  badtoken: ['🔗 Not connected: press Connect above', 'bad', 'Kept here until Ukai is connected.'],
 };
 
 // false once the extension is reloaded or removed under an open popup (its calls would throw "context invalidated")
@@ -21,15 +23,16 @@ function toBackground(msg, ms) {
 }
 const bgWhy = (e) => String((e && e.message) || e) + '. ' + RELOAD;
 
-function say(text, cls) {
+// the message under the form: short words, the details behind a ?
+function say(text, cls, hint) {
   const m = $('msg');
   m.hidden = false;
   m.className = cls || '';
-  m.textContent = text;
+  m.replaceChildren(Q.line(text, hint));
 }
 
 async function init() {
-  $('opts').onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
+  $('opts').onclick = () => chrome.runtime.openOptionsPage();
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   self.ukaiPair = initPair();
   (async function queueLoop() { // the queue's line follows the background while the popup is open
@@ -39,8 +42,8 @@ async function init() {
       try { s = await toBackground({ type: 'status' }, 20000); } catch (e) { why = e; }
       // the background not answering is said, never left as a popup where nothing reacts
       $('queue').className = why ? 'bad' : 'muted';
-      $('queue').textContent = why ? bgWhy(why)
-        : s && s.queued ? `${s.queued} subtitle(s) waiting for Surasura.` : '';
+      $('queue').replaceChildren(...(why ? [Q.line('⚠ Ukai\'s background isn\'t answering', bgWhy(why))]
+        : s && s.queued ? [Q.line(`⏳ ${s.queued} subtitle${s.queued === 1 ? '' : 's'} wait for Surasura`, 'Sent by itself when Surasura answers.')] : []));
     } catch (e) { /* the next look tries again */ }
     setTimeout(queueLoop, 2000);
   })();
@@ -52,32 +55,26 @@ async function init() {
     st = null;
   }
   mining = await initMining(tab, st);
+  const none = (text, hint) => { $('none').hidden = false; $('none').replaceChildren(Q.line(text, hint, 'muted')); };
   if (!st) {
-    $('none').hidden = false;
     const onSite = /:\/\/[^/]*(netflix\.com|disneyplus\.com)\//.test(tab.url || '');
-    $('none').textContent = onSite
-      ? 'This page was opened before the extension was installed or reloaded, so the extension can\'t read it yet. Reload the page, start the video with subtitles on, then open this again.'
-      : 'Open a Netflix or Disney+ watch page, start the video with subtitles on, then open this again.';
-    if (onSite) {
-      const b = document.createElement('button');
-      b.textContent = 'Reload this page';
-      b.onclick = () => { chrome.tabs.reload(tab.id); window.close(); };
-      $('none').appendChild(document.createElement('br'));
-      $('none').appendChild(b);
-    }
+    if (!onSite) return none('▶ Open a Netflix or Disney+ episode', 'Start it with subtitles on, then open Ukai again.');
+    none('↻ Reload this page for Ukai', 'It was open before Ukai was installed or reloaded, so Ukai can\'t read it yet. ' +
+      'After the reload, start the video with subtitles on, then open Ukai again.');
+    const b = document.createElement('button');
+    b.textContent = 'Reload this page';
+    b.onclick = () => { chrome.tabs.reload(tab.id); window.close(); };
+    $('none').appendChild(b);
     return;
   }
-  if (!st.videoId) {
-    $('none').hidden = false;
-    $('none').textContent = 'This is not a watch page. Open a video and start it.';
-    return;
-  }
+  if (!st.videoId) return none('▶ Open an episode and start it');
   if (!st.tracks.length) {
-    $('none').hidden = false;
-    $('none').textContent = 'No subtitles seen on this page yet. Turn subtitles on in the player (in the language you study), let it play a few seconds, and reload the page if you turned them on before installing.';
-    return;
+    return none('💬 No subtitles seen yet', 'Turn subtitles on in the player, in the language you study, and let it play a few seconds. ' +
+      'Turned them on before installing Ukai? Reload the page.');
   }
   $('found').hidden = false;
+  // his episode: sending it comes first; the mining box (episodes waiting, the last run) goes under the form
+  if (!(mining && mining.own)) $('main').after($('mining'));
   for (const t of st.tracks) {
     const o = document.createElement('option');
     o.value = t.key;
@@ -93,15 +90,17 @@ async function init() {
   $('show').value = meta && meta.film ? '' : i.show || '';
   $('season').value = i.season ?? '';
   $('episode').value = i.episode ?? '';
-  $('detected').textContent = !meta ? 'Title, season and episode were read from the page text (check them).' + (why ? ' Player data: ' + why : '')
-    : meta.film ? 'Detected: a film (no season / episode).'
-    : `Detected from the player: ${meta.show || '?'} season ${meta.season ?? '?'} episode ${meta.episode ?? '?'}`;
+  // a check before sending stays in sight; what the player said, behind the ?
+  $('detected').replaceChildren(!meta ? Q.line('⚠ Read from the page text: check them', why ? 'The player\'s data: ' + why : '')
+    : meta.film ? Q.line('🎞 A film', 'No season or episode.')
+    : Q.line('✓ From the player', `${meta.show || '?'} · season ${meta.season ?? '?'} · episode ${meta.episode ?? '?'}`));
   if (meta && meta.episodes && meta.episodes.length > 1 && st.site === 'netflix') {
     $('seasonBtn').hidden = false;
-    $('seasonBtn').textContent = `Plan the whole season (${meta.episodes.length} episodes, experimental)`;
+    $('seasonBtn').textContent = `📺 Whole season (${meta.episodes.length}) · β`;
+    $('seasonBtn').dataset.hint = `Experimental: plans all ${meta.episodes.length} episodes. Ukai leaves this video, then collects each episode's subtitles in a window of its own.`;
     $('seasonBtn').onclick = () => startSeason(meta);
   }
-  if (!i.title) say('The player has not shown the title yet (move the mouse over the video), so check the title here.');
+  if (!i.title) say('⚠ No title from the player yet: check it', '', 'Move the mouse over the video and the player shows it.');
   $('send').onclick = send;
 }
 
@@ -122,23 +121,25 @@ async function send() {
     // Not "reload": the send may still land (the line below says so when the background itself is gone).
     let r;
     try { r = await toBackground({ type: 'send', payload }, 60000); } catch (e) {
-      say('No answer in a minute (' + ((e && e.message) || e) + '). It may still arrive: look in Surasura\'s library before sending again.', 'bad');
+      say('⏳ No answer in a minute', 'bad', 'It may still arrive: look in Surasura\'s library before sending again. (' + ((e && e.message) || e) + ')');
       $('send').disabled = false;
       return;
     }
-    if (r.status === 'rejected') say('Surasura did not accept it: ' + r.why, 'bad');
-    else if (r.status === 'error') say('Something went wrong: ' + r.why, 'bad');
+    if (r.status === 'rejected') say('✗ Surasura didn\'t take it', 'bad', r.why);
+    else if (r.status === 'error') say('✗ Something went wrong', 'bad', r.why);
     else if (r.status === 'badtoken' && !r.queueFull) {
       self.ukaiPair.need();
-      say(WORDS.badtoken[0], 'bad');
+      say(...WORDS.badtoken);
     } else if (r.queueFull) {
-      say('Surasura did not answer and the waiting list here is full, so this subtitle was NOT kept. Start Surasura and send it again.', 'bad');
+      // never only behind a ?: this subtitle is lost unless sent again
+      say('✗ NOT kept: Ukai\'s waiting list is full. Start Surasura, then send again', 'bad');
     } else {
-      const [text, cls] = WORDS[r.status];
-      say(`${text}\n(${payload.title}, ${payload.language}, ${cues.length} cues)` + (payload.cover ? '\nCover sent.' : '\nNo cover: ' + ((cv && cv.why) || 'unknown')), cls);
+      const [text, cls, hint] = WORDS[r.status];
+      say(text, cls, (hint ? hint + '\n' : '') + `${payload.title} · ${payload.language} · ${cues.length} cues · ` +
+        (payload.cover ? 'cover sent' : 'no cover: ' + ((cv && cv.why) || 'unknown')));
     }
   } catch (e) {
-    say('Something went wrong: ' + e, 'bad');
+    say('✗ Something went wrong', 'bad', String(e));
   }
   $('send').disabled = false;
 }
@@ -153,23 +154,24 @@ async function startSeason(m) {
   // Netflix plays one video at a time: the walk runs in a window of Ukai's own AFTER the player here is left. On this
   // press Ukai presses the player's own back arrow in this tab (no reload), then shows Start here.
   await chrome.storage.session.set({ season: { show: m.show, language: lang, episodes: m.episodes } });
-  const planned = 'Season walk planned (' + m.episodes.length + ' episodes, ' + (lang || '?') + '). ';
+  const planned = `📺 ${m.episodes.length} episodes planned`;
   const L = self.SurasuraLeave;
   const own = Object.keys((await chrome.storage.session.get('own').catch(() => ({}))).own || {}).map(Number);
   const mine = self.SurasuraHosts.watchTabs([tab], own); // never Ukai's own window: only his tab is left
   let lv = { ok: false, why: '' };
   if (mine.length) {
     $('seasonBtn').disabled = true;
-    say(planned + 'Leaving this video (the player\'s own back arrow)…');
+    say(planned + ' · leaving this video…', '', 'Ukai presses the player\'s own back arrow here (no reload).');
     lv = await L.leavePlayers(mine, L.chromeEnv(chrome, self.SurasuraHosts));
     $('seasonBtn').disabled = false;
   }
   if (!lv.ok) {
-    say(planned + (lv.why ? 'Ukai could not leave this video for you (' + lv.why + '): go' : 'Now go') + ' back to the browse page, open Ukai again and press "Start the season walk". Ukai uses a window of its own and never this tab.');
+    say(planned + ' · go back to the browse page first', 'bad', (lv.why ? 'Ukai couldn\'t leave this video (' + lv.why + '). ' : '') +
+      'Then open Ukai again and press Start. Ukai walks the season in a window of its own, never this tab.');
     return;
   }
   $('found').hidden = true;
-  say(planned + 'Ukai left the video for you. Press "Start the season walk" above. Ukai uses a window of its own and never this tab.', 'ok');
+  say(planned + ' · press Start above', 'ok', 'Ukai left the video for you. It walks the season in a window of its own, never this tab.');
   await initSeasonPending(tab);
 }
 
@@ -189,17 +191,17 @@ async function initYoutube() {
       // "any more" only for a token Surasura refused (a 401 writes lostToken first); before any pairing: not yet
       const lost = r.status === 'badtoken' && !!(await chrome.storage.local.get('lostToken')).lostToken;
       const words = {
-        ok: ['Sent to Surasura. It reads the ' + (urls[0].includes('/playlist') ? 'playlist' : 'video') +
-          ' in the background; the videos arrive in New arrivals when it is done (a playlist can take a few minutes).', 'ok'],
+        ok: ['✓ Sent to Surasura', 'ok', 'It reads the ' + (urls[0].includes('/playlist') ? 'playlist' : 'video') +
+          ' in the background; the videos arrive in New arrivals (a playlist can take a few minutes).'],
         // a second press while the first run goes on: Surasura answers 409, shown as `refused`
-        refused: ['Surasura says: ' + r.why, 'bad'],
-        offline: ['Surasura is not running.', 'bad'],
-        busy: ['Surasura is busy. Try again in a moment.', 'bad'],
-        badtoken: [lost ? "Surasura doesn't know this extension any more. Press Connect." : 'Not connected to Surasura yet. Press Connect.', 'bad'],
-        rejected: ['Surasura did not accept it: ' + r.why, 'bad'],
+        refused: ['✗ Surasura said no', 'bad', r.why],
+        offline: ['⏳ Surasura isn\'t running', 'bad'],
+        busy: ['⏳ Surasura is busy: try again in a moment', 'bad'],
+        badtoken: [lost ? '🔗 Surasura doesn\'t know Ukai any more: press Connect' : '🔗 Not connected: press Connect', 'bad'],
+        rejected: ['✗ Surasura didn\'t take it', 'bad', r.why],
       }[r.status];
       if (r.status === 'badtoken') self.ukaiPair.need();
-      say(words[0], words[1]);
+      say(...words);
       b.disabled = false;
     };
     box.appendChild(b);

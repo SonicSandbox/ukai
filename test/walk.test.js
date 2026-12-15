@@ -20,13 +20,16 @@ function world(opts = {}) {
     navigate: async (u) => { w.url = u; w.t = 0; },
     streamAlive: () => (opts.dieAfterClips != null ? w.clips.length < opts.dieAfterClips : opts.alive === undefined ? true : opts.alive),
     player: {
-      hideUi: async () => { w.hidden = true; w.hiddenBeforeSeek = w.seekCalls === undefined; },
+      hideUi: async () => { w.hidden = true; if (w.hiddenBeforeSeek === undefined) w.hiddenBeforeSeek = w.seekCalls === undefined; },
       showUi: async () => { w.hidden = false; },
-      pause: async () => { w.playing = false; },
-      play: async () => { w.playing = true; },
+      pause: async () => { if (opts.apiReadyAt !== undefined && w.clock < opts.apiReadyAt) throw new Error('netflix: no player session'); w.playing = false; },
+      // `playIgnored`: how many of the site's play presses do nothing (a player that wants a second one)
+      play: async () => { w.plays = (w.plays || 0) + 1; if (w.plays > (opts.playIgnored || 0)) w.playing = true; },
+      playVideo: async () => { w.elementPlays = (w.elementPlays || 0) + 1; if (opts.elementRefuses) return { error: 'NotAllowedError' }; w.playing = true; return { ok: true }; },
       seek: async (t) => { w.seekCalls = (w.seekCalls || 0) + 1; if (opts.seekFails) return; w.seekAt = { t, ready: w.clock + 300 }; },
       state: async () => ({
-        ok: true, t: w.t, paused: !w.playing, seeking: w.seekAt !== null, readyState: 4, url: w.url,
+        ok: true, t: w.t, paused: !w.playing, seeking: w.seekAt !== null, readyState: 4, url: w.url, visibility: opts.visibility,
+        apiReady: opts.apiReadyAt === undefined ? true : w.clock >= opts.apiReadyAt,
         blocker: opts.blocker && opts.blocker(w) ? 'are-you-still-watching' : null,
       }),
     },
@@ -64,12 +67,106 @@ test('a seek that never lands fails the line, is reported once, and the next job
   assert.deepStrictEqual(w.done[0].failed, [{ n: 0, why: 'seek failed' }]);
 });
 
-test('gives up on a job after 3 failures in a row (no endless retries)', async () => {
+test('3 failures in a row open the episode again and the job goes on: no line is skipped, none reported early', async () => {
+  // the first 3 lines' seeks never land (a player in a bad state); after the reload it plays again
+  const w = world();
+  const nav = w.env.navigate;
+  w.env.navigate = async (u) => { w.reloads = (w.reloads || 0) + 1; await nav(u); };
+  const seek = w.env.player.seek;
+  w.env.player.seek = async (t) => { if (!w.reloads) { w.seekCalls = (w.seekCalls || 0) + 1; return; } return seek(t); };
+  const lines = [[0, 10, 12], [1, 20, 22], [2, 30, 32], [3, 40, 42], [4, 50, 52]];
+  const r = await W.runBatch([job(1, lines)], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.strictEqual(w.reloads, 1, 'opened again once');
+  // lines 3 and 4 after the reload, and 0-2 on their second try at the end
+  assert.deepStrictEqual(w.clips.map((c) => c.n).sort(), [0, 1, 2, 3, 4]);
+  assert.deepStrictEqual(w.done[0].failed, []);
+});
+
+test('a player that never plays again: opened twice more, then its lines are left waiting (no done) and the next job goes on', async () => {
   const w = world({ seekFails: true });
-  await W.runBatch([job(1, [[0, 10, 12], [1, 20, 22], [2, 30, 32], [3, 40, 42], [4, 50, 52]])], w.env);
-  const f = w.done[0].failed;
-  assert.strictEqual(f.length, 5);
-  assert.match(f[3].why, /in a row/);
+  w.env.player.seek = async (t) => { if (!w.url.includes('V2')) return; w.seekAt = { t, ready: w.clock + 300 }; };
+  let navs = 0;
+  const nav = w.env.navigate;
+  w.env.navigate = async (u) => { navs++; await nav(u); };
+  const lines = Array.from({ length: 12 }, (_, i) => [i, 10 + i * 10, 12 + i * 10]);
+  const jobs = [job(1, lines), job(2, [[0, 10, 12]], { video_id: 'V2', url: 'https://x/watch/V2' })];
+  const r = await W.runBatch(jobs, w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.strictEqual(r.results[0].status, 'stuck');
+  assert.strictEqual(r.results[0].left, 12, 'every line of job 1 still waits');
+  assert.deepStrictEqual(w.done.map((d) => d.job), [2], 'no done for job 1: Surasura keeps its lines waiting');
+  assert.strictEqual(navs, 3, 'two reloads of job 1, then job 2');
+  assert.deepStrictEqual(w.clips.map((c) => c.job), [2]);
+});
+
+test('play needs a second press (the site\'s play did nothing once): the line is recorded, nothing failed', async () => {
+  const w = world({ playIgnored: 1 });
+  const r = await W.runBatch([job(1, [[0, 100, 103]])], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.strictEqual(w.clips.length, 1);
+  assert.deepStrictEqual(w.done[0].failed, []);
+  assert.strictEqual(w.plays, 3, 'the ignored press, the second, and the one putting the episode back');
+});
+
+test('the site\'s play never works: the <video> element\'s own play is the last try, and records the line', async () => {
+  const w = world({ playIgnored: 99 });
+  await W.runBatch([job(1, [[0, 100, 103]])], w.env);
+  assert.strictEqual(w.clips.length, 1);
+  assert.strictEqual(w.elementPlays, 1);
+});
+
+test('play refused everywhere: one failure that names the refusal and that it stayed paused, in bounded time; the next line goes on', async () => {
+  const w = world({ playIgnored: 99, elementRefuses: true, visibility: 'visible' });
+  const t0 = w.clock;
+  const r = await W.runBatch([job(1, [[0, 100, 103], [1, 200, 203]])], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.strictEqual(w.done[0].failed.length, 2);
+  assert.match(w.done[0].failed[0].why, /^play did not start \(NotAllowedError\) \[t=99\.0, paused, readyState=4, page visible\]$/);
+  // each line: 3 tries + its one retry at the end, every wait bounded
+  assert.ok(w.clock - t0 < 2 * 2 * 30000, 'bounded: ' + (w.clock - t0));
+});
+
+test('playing but the picture does not move: a fresh seek and play, and the line is recorded', async () => {
+  let stuck = true;
+  const w = world({ frozen: () => stuck });
+  const seek = w.env.player.seek;
+  w.env.player.seek = async (t) => { if (w.playing) stuck = false; return seek(t); }; // the second seek frees it
+  await W.runBatch([job(1, [[0, 100, 103]])], w.env);
+  assert.strictEqual(w.clips.length, 1);
+  assert.deepStrictEqual(w.done[0].failed, []);
+});
+
+test('a line that fails for the player\'s moods gets one more try at the end of the job', async () => {
+  const w = world();
+  let first = true;
+  const play = w.env.player.play;
+  w.env.player.play = async () => { if (first && w.t > 150) { return; } return play(); }; // line 1 never plays the first time
+  w.env.player.playVideo = async () => ({ error: 'NotAllowedError' });
+  const hide = w.env.player.hideUi;
+  w.env.player.hideUi = async () => { if (w.clips.length === 1 && w.retried === undefined) w.retried = false; else if (w.retried === false) { first = false; w.retried = true; } return hide(); };
+  const r = await W.runBatch([job(1, [[0, 100, 103], [1, 200, 203]])], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.deepStrictEqual(w.clips.map((c) => c.n), [0, 1]);
+  assert.deepStrictEqual(w.done[0].failed, []);
+});
+
+test('a black picture is not tried again (a second try records the same)', async () => {
+  const w = world({ black: true });
+  let tries = 0;
+  const hide = w.env.player.hideUi;
+  w.env.player.hideUi = async () => { tries++; return hide(); };
+  await W.runBatch([job(1, [[0, 10, 12]])], w.env);
+  assert.strictEqual(tries, 1);
+  assert.match(w.done[0].failed[0].why, /black picture/);
+});
+
+test('the one click starts a run before Netflix\'s player answers: Ukai waits for it, never "no player session"', async () => {
+  // the page already shows the episode (Ukai's window opened on it a second ago), but the site's player isn't ready
+  const w = world({ apiReadyAt: 4000 });
+  const r = await W.runBatch([job(1, [[0, 100, 103]])], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.strictEqual(w.clips.length, 1);
 });
 
 test('"still watching" screen: line fails with the blocker named', async () => {

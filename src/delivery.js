@@ -42,6 +42,17 @@
     return Promise.race([Promise.resolve(promise), late]).finally(() => clearTimeout(timer));
   }
 
+  // Surasura's say on Record by itself (hello's optional `auto_record`: true / false; null or missing = Ukai's own tick
+  // decides), kept in chrome.storage.local (`surasuraAuto`) so the minute's look and the options page read the last
+  // one heard, also after a browser restart. Only where chrome.storage is (not the offscreen document, not Node).
+  async function keepAuto(j) {
+    const c = root.chrome;
+    const l = c && c.storage && c.storage.local;
+    if (!l) return;
+    const v = typeof j.auto_record === 'boolean' ? j.auto_record : null;
+    try { if ((await l.get('surasuraAuto')).surasuraAuto !== v) await l.set({ surasuraAuto: v }); } catch (e) { /* best effort */ }
+  }
+
   // Tries the kept port first, then 27631, 27632, ... 27635 in order, each for at most `ms`; the first 200 whose body
   // says `app: "surasura"` is kept.
   async function hello(fetchFn, ms = HELLO_MS) {
@@ -52,7 +63,7 @@
         const r = await within(fetchFn, at(port) + '/v1/hello', ms);
         if (!r.ok) continue;
         const j = await within(() => r.json(), '', ms);
-        if (j && j.app === 'surasura') { await keepPort(port); return j; }
+        if (j && j.app === 'surasura') { await keepPort(port); await keepAuto(j); return j; }
       } catch (e) { /* refused, no answer in time, or not JSON: the next port */ }
     }
     await keepPort(null);

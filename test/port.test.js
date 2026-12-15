@@ -191,3 +191,24 @@ test('the popup never waits on Ukai\'s background without a bound (a background 
     assert.ok(!/await\s+chrome\.runtime\.sendMessage/.test(s), f + ' awaits chrome.runtime.sendMessage with no bound');
   }
 });
+
+// Surasura's Settings manage Record by itself too (hello's optional auto_record; CONTRACT.md § hello)
+test('hello keeps Surasura\'s say on Record by itself: true / false as sent, null when missing or not a yes/no', async () => {
+  const local = {};
+  freshChrome();
+  globalThis.chrome.storage.local = {
+    get: async (k) => (k in local ? { [k]: local[k] } : {}),
+    set: async (v) => { Object.assign(local, v); },
+  };
+  for (const [sent, kept] of [[true, true], [false, false], [undefined, null], [null, null], ['yes', null]]) {
+    const body = { app: 'surasura', contract: 3 };
+    if (sent !== undefined) body.auto_record = sent;
+    await D.hello(fakeNet({ 27631: () => answer(200, body) }));
+    assert.strictEqual(local.surasuraAuto, kept, JSON.stringify(sent));
+  }
+  // Surasura not answering: the last say heard is kept (no jobs wait while it is down anyway)
+  local.surasuraAuto = false;
+  await D.hello(fakeNet({}));
+  assert.strictEqual(local.surasuraAuto, false);
+  delete globalThis.chrome;
+});

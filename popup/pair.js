@@ -6,18 +6,20 @@ function initPair() {
   const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text || '' }, props || {});
   let note = null; // [text, class] about the last Connect press, kept until the next one
 
+  const Q = self.UkaiHint;
+  // [words, class, the ? line]
   const askWords = (r) => ({
-    offline: ['Surasura is not running. Start it, then press Connect.', 'bad'],
-    busy: [r.why || 'Surasura is busy. Try again in a moment.', 'bad'],
-    closed: ['Open Surasura\'s window, then press Connect.', 'bad'],
-    unsupported: ['This Surasura cannot pair with Ukai yet. Update Surasura.', 'bad'],
-    rejected: ['Surasura did not accept it: ' + r.why, 'bad'],
-  }[r.status] || ['Could not ask Surasura: ' + (r.why || 'no answer'), 'bad']);
+    offline: ['⏳ Start Surasura, then press Connect', 'bad'],
+    busy: ['⏳ Surasura is busy: try again in a moment', 'bad', r.why],
+    closed: ['Open Surasura\'s window, then press Connect', 'bad'],
+    unsupported: ['⚠ Update Surasura to connect Ukai', 'bad', 'This Surasura can\'t pair with Ukai yet.'],
+    rejected: ['✗ Surasura said no', 'bad', r.why],
+  }[r.status] || ['✗ Couldn\'t ask Surasura', 'bad', r.why || 'no answer']);
   const claimWords = (r) => ({ // the background's answer, kept in pairResult
-    denied: ['You pressed Not now in Surasura.', 'bad'],
-    gone: ['The question ran out. Press Connect again.', 'bad'],
-    offline: ['Surasura stopped answering. Press Connect when it runs.', 'bad'],
-    rejected: ['Surasura did not accept it: ' + r.why, 'bad'],
+    denied: ['You pressed Not now in Surasura', 'bad'],
+    gone: ['⏳ The question ran out: press Connect again', 'bad'],
+    offline: ['⏳ Surasura stopped answering', 'bad', 'Press Connect when it runs.'],
+    rejected: ['✗ Surasura said no', 'bad', r.why],
   }[r.status] || null);
 
   async function draw() {
@@ -25,19 +27,19 @@ function initPair() {
     const { pending, pairResult } = await chrome.storage.session.get(['pending', 'pairResult']);
     if (token && !pending) { box.hidden = true; return; }
     box.hidden = false;
-    const parts = [el('h3', 'Connect to Surasura')];
+    const parts = [];
     if (pending) {
-      parts.push(el('p', 'In Surasura, press Allow. Surasura shows this code too:'));
+      parts.push(Q.line('🔗 Press Allow in Surasura', 'Surasura shows this code too.'));
       parts.push(el('p', pending.code, { className: 'code' }));
       const b = el('button', 'Cancel');
       b.onclick = () => { note = null; chrome.storage.session.remove('pending'); }; // the background stops asking
       parts.push(b);
     } else {
       // only when a 401 removed a token Ukai had (lostToken): before any pairing it is the plain box
-      if (lostToken) parts.push(el('p', 'Surasura does not know this extension any more. Connect again.', { className: 'bad' }));
-      else parts.push(el('p', 'Ukai asks Surasura once. You press Allow there; nothing is copied or typed.'));
+      if (lostToken) parts.push(Q.line('🔗 Surasura doesn\'t know Ukai any more: connect again', '', 'bad'));
+      else parts.push(Q.line('🔗 Connect to Surasura', 'You press Allow in Surasura. Nothing to copy or type.'));
       const n = note || (pairResult && claimWords(pairResult));
-      if (n) parts.push(el('p', n[0], { className: n[1] }));
+      if (n) parts.push(Q.line(n[0], n[2], n[1]));
       const b = el('button', 'Connect');
       b.onclick = () => { b.disabled = true; start(); };
       parts.push(b);

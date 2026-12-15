@@ -57,3 +57,24 @@ img, audio { max-width: 100%; }
   border-radius: 9px; }
 .muted { color: var(--ink-dim); }
 details > summary { color: var(--ink-faint); cursor: pointer; font-size: 12px; }
+
+/* the ? hint (ui/hint.js): a short label, its explanation in a bubble on hover / focus / a press */
+.q { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px;
+  border-radius: 50%; border: 1px solid var(--line-hi); color: var(--ink-dim); font-size: 11px; font-weight: 600;
+  line-height: 1; cursor: help; vertical-align: middle; user-select: none; flex: none; }
+.q:hover, .q:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
+.hint-bubble { position: fixed; z-index: 10; max-width: 300px; padding: 6px 9px; border-radius: 8px; background: var(--raised);
+  border: 1px solid var(--line-hi); color: var(--ink); font-size: 12px; line-height: 1.4; white-space: pre-line;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .5); pointer-events: none; }
+p.line { display: flex; align-items: center; flex-wrap: wrap; }
+/* the gear in the header and the result's ×: plain icons, never the accent fill of a first button */
+.brand button.icon, button.x { margin: 0; padding: 2px 6px; background: none; border: 1px solid transparent; color: var(--ink-dim);
+  font-size: 16px; font-weight: 400; line-height: 1; }
+.brand button.icon { margin-left: 8px; }
+.brand button.icon:hover, button.x:hover, .brand button.icon:focus-visible, button.x:focus-visible { background: none;
+  border-color: var(--line-hi); color: var(--accent); }
+/* the last run's result, one line in the mining box (× closes it; it goes by itself after a while) */
+.result { display: flex; align-items: center; gap: 4px; margin: 0 0 6px; }
+.result > span:first-child { flex: 1; }
+.result button.x { font-size: 14px; }
+.tag { margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 11px; color: var(--accent); background: var(--accent-wash); }

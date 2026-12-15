@@ -56,22 +56,25 @@ once.*
 ### Record clips for your cards
 
 Surasura queues an episode, picks its words and waits for one short video clip (picture + sound, webm) per line. The
-popup then shows "N episodes wait: M lines". What you do:
+popup then shows "🎬 N episodes · M lines" (the ? beside it says how it works). What you do:
 
 1. Press **Record now**. Netflix and Disney+ play one video at a time, so a second player would just spin: if one of
    your tabs still holds a Netflix player, Ukai presses the player's own back arrow there first (no reload: you are back
    where you were in the menu), waits for the player to close, then goes on. That is the only time it touches your tab,
    and only on your press. On Disney+, or when the arrow can't be found, the popup asks you to go back yourself.
-2. Ukai opens a small window **of its own** on the episode (muted, paused). **Click the Ukai icon
-   in that window once**: Chrome only lets an extension capture a tab after you invoke the extension on that tab, and
-   nothing fakes it. (Shortcut: **Alt+Shift+S**, changeable at `chrome://extensions/shortcuts`.)
-3. Press **Record N clips**. Ukai records each picked line **silently** (nothing is played to your speakers), walks
-   through the other waiting episodes in the same window if you leave *also continue* ticked, keeps the window
-   **small**, and closes it when done. The popup can be closed; progress is in the popup when you reopen it
-   ("episode 1 of 2: line 5 of 14"). **Stop** ends it; clips already sent stay, lines not done stay waiting.
-   Don't start a video on Netflix while it runs.
+2. Ukai opens a small window **of its own** on the episode (muted, paused); its page says only what to click.
+   **Click the Ukai icon in that window once: that click starts the recording.** Chrome only lets an extension capture
+   a tab after you invoke the extension on that tab, and nothing fakes it: the Record now press was in your own tab, so
+   it can't count for Ukai's window. (Shortcut: **Alt+Shift+S**, changeable at `chrome://extensions/shortcuts`.)
+3. Ukai records each picked line **silently** (nothing is played to your speakers), walks through every waiting
+   episode in the same window, keeps the window **small**, and closes it when done. The popup can be closed; progress
+   is in the popup when you reopen it ("🎬 1/2 · line 5/14 · ✓4 ✗1"). **Stop** ends it; clips already sent stay, lines
+   not done stay waiting. Don't start a video on Netflix while it runs.
+4. The result is one line in the mining box ("✓ 5 clips · 1 failed", the reasons behind its ?). The × puts it away;
+   it goes by itself after 5 minutes. On an episode page of yours the mining box sits under the subtitle form.
 
-**Record by itself** *(an option in Ukai's settings, off by default)*: when episodes wait, Ukai opens its small window
+**Record by itself** *(an option in Ukai's settings ⚙, off by default; Surasura's Settings can turn it on or off
+for Ukai, and then the box shows "set in Surasura")*: when episodes wait, Ukai opens its small window
 by itself on the first one, without taking the focus, and its page says what to do: **click the Ukai icon in that
 window's toolbar once** (or click into that window, then Alt+Shift+S). That one click records every waiting episode, then the window closes. It never opens
 while one of your tabs holds a Netflix or Disney+ player; if you start a video while its window waits, the window closes,
@@ -84,8 +87,12 @@ then 2 hours, then every 8 hours, until a run records everything. A window nobod
 - **Per line**, it seeks to `start - pad_before` with the player's own API, waits until the frame is really showing and
   the video is playing, records (VP9/VP8 + Opus, 720p max, ~1.5 Mbit/s) until `end + pad_after`, pauses, and posts the
   clip with the real first-frame time.
-- **A line that fails** (seek or play timeout, "still watching" screen, stalled, tab closed) is skipped, never retried,
-  and listed in `done`. 3 failures in a row skip the rest of that episode. If Surasura stops answering, the batch stops.
+- **Play** is tried three times, each bounded: the player's play; then its play again (or, playing but not moving, a
+  fresh seek); last, the video element's own play, whose refusal is named in the failure.
+- **A line that fails** (seek or play timeout, "still watching" screen, stalled) gets one more try at the end of the
+  episode, then is listed in `done`. 3 failures in a row open the episode again (twice at most); a player that still
+  won't play leaves the episode's lines **waiting** (no `done`: Surasura keeps them for the next run) and Ukai goes on
+  with the next episode. If Surasura stops answering, the batch stops.
 - **A clip that is exact silence or a black picture** (typical when hardware acceleration is on) is not sent: the line
   is reported as failed, with that advice.
 - **The page:** from before the seek until the clip is done, everything on the page except the video is made invisible

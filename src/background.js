@@ -64,12 +64,18 @@ async function openOwnWindow(url, badge, focused = true) {
   return { ok: true, tabId: tab.id, windowId: win.id };
 }
 
-// Best effort: pause the video of a just-opened own window as soon as its player answers (Netflix autoplays).
+// The own tabs whose capture is live (ownReady): from then on the walk alone plays and pauses there.
+const capturing = new Set();
+
+// Best effort: pause the video of a just-opened own window as soon as its player answers (Netflix autoplays). Never
+// once its recording started: a pause landing after the walk's play left a line with "play did not start".
 async function quietUntilReady(tabId) {
   for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 1000));
+    if (capturing.has(tabId)) return;
     try {
       const s = await chrome.tabs.sendMessage(tabId, { type: 'player', op: 'state' });
+      if (capturing.has(tabId)) return;
       if (s && s.result && s.result.ok && s.result.apiReady) {
         await chrome.tabs.sendMessage(tabId, { type: 'player', op: 'pause' });
         return;
@@ -147,7 +153,7 @@ const autoEnv = {
     return false;
   },
   open: (url) => openOwnWindow(url, true, false),
-  notice: (tabId, jobs) => { showNotice(tabId, jobs); }, // not awaited: the page is still loading
+  notice: (tabId) => { showNotice(tabId); }, // not awaited: the page is still loading
   close: (tabId, windowId) => closeOwnTab(tabId, windowId),
   stop: () => chrome.runtime.sendMessage({ to: 'offscreen', type: 'stop' }).catch(() => {}),
   exists: async (windowId) => { try { await chrome.windows.get(windowId); return true; } catch (e) { return false; } },
@@ -209,14 +215,20 @@ async function autoGiveWay(open) {
   }
 }
 
+// A window waiting for its one click: Record by itself's (`auto`, not started) or Record now's (`armed`, session).
+async function waitsForClick(tabId) {
+  const w = await autoEnv.get('auto');
+  if (w && w.tabId === tabId && !w.started) return true;
+  const { armed } = await chrome.storage.session.get('armed');
+  return !!armed && armed.tabId === tabId;
+}
+
 // the words on the page of the waiting window, once its content script answers (best effort)
-async function showNotice(tabId, jobs) {
-  const cmd = (await chrome.commands.getAll().catch(() => [])).find((c) => c.name === '_execute_action');
-  const text = A.noticeText(jobs, cmd && cmd.shortcut);
+async function showNotice(tabId) {
+  const text = A.noticeText();
   for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 1000));
-    const w = await autoEnv.get('auto');
-    if (!w || w.tabId !== tabId || w.started) return; // pressed or closed meanwhile
+    if (!(await waitsForClick(tabId))) return; // pressed or closed meanwhile
     try {
       const r = await chrome.tabs.sendMessage(tabId, { type: 'notice', text });
       if (r && r.ok) return;
@@ -254,8 +266,9 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         await ensureOffscreen();
         const r = await chrome.runtime.sendMessage(Object.assign({}, m, { to: 'offscreen', type: 'start' }));
         // the press in the window Ukai opened by itself: the run is on. Marked after the answer, never before it: the
-        // popup must hear "started" at once, even while the lock is busy.
+        // popup must hear "started" at once, even while the lock is busy. Record now's window is spent too.
         if (r && r.ok) {
+          disarm((a) => a.tabId === m.tabId);
           autoSerial(() => A.pressed(autoEnv, m.tabId)).then((on) => {
             if (on) chrome.tabs.sendMessage(m.tabId, { type: 'notice', text: null }).catch(() => {});
           }).catch(() => {});
@@ -282,8 +295,15 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         await loadComplete(m.tabId, 60000);
         return { ok: true };
       }
-      case 'openOwn': // Ukai's own window for a job's episode (never the learner's tab)
-        return autoGiveWay(() => openOwnWindow(m.url, true));
+      case 'openOwn': { // Record now: Ukai's own window for a job's episode (never the learner's tab)
+        const w = await autoGiveWay(() => openOwnWindow(m.url, true));
+        // the one click on Ukai's icon in that window starts the recording (the popup reads `armed`): no second press
+        if (w && w.ok) {
+          await chrome.storage.session.set({ armed: { tabId: w.tabId, windowId: w.windowId, job: m.job == null ? null : m.job } });
+          showNotice(w.tabId); // not awaited: the page is still loading
+        }
+        return w;
+      }
       case 'startSeasonOwn': {
         // ONE message from the popup: opening the window takes the focus and Chrome then closes the popup, so the popup
         // cannot be the one that starts the walk afterwards.
@@ -306,6 +326,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
       }
       case 'ownReady': {
         if (!(await isOwn(m.tabId))) return NOT_OWN;
+        capturing.add(m.tabId);
         chrome.action.setBadgeText({ tabId: m.tabId, text: '' }).catch(() => {});
         chrome.tabs.sendMessage(m.tabId, { type: 'notice', text: null }).catch(() => {}); // never in a clip
         await chrome.tabs.update(m.tabId, { muted: false }).catch(() => {});
@@ -343,10 +364,23 @@ chrome.alarms.onAlarm.addListener((a) => {
 // filter argument: Chrome's tabs.onUpdated takes none and throws ("This event does not support filters"), which
 // stopped this whole worker from loading. The address is checked here instead.
 chrome.tabs.onUpdated.addListener((_id, info) => { if (info.url && H.isWatchUrl(info.url)) autoTick(); });
-chrome.windows.onRemoved.addListener((windowId) => autoSerial(async () => {
+// Record now's window, spent: started, or closed
+function disarm(match) {
+  return chrome.storage.session.get('armed').then(({ armed }) => {
+    if (armed && match(armed)) return chrome.storage.session.remove('armed');
+  }).catch(() => {});
+}
+// Surasura's Settings turning Record by itself on (hello's `auto_record`, src/delivery.js) starts afresh, as ticking
+// it here does: no back-off left from earlier windows
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'local' && ch.surasuraAuto && ch.surasuraAuto.newValue === true && ch.surasuraAuto.oldValue !== true) {
+    chrome.storage.local.remove('autoBackoff').catch(() => {});
+  }
+});
+chrome.windows.onRemoved.addListener((windowId) => { disarm((a) => a.windowId === windowId); return autoSerial(async () => {
   const w = await autoEnv.get('auto');
   if (!w || w.windowId !== windowId) return; // any other window: nothing to ask
   const next = await A.windowGone(autoEnv, windowId, await autoEnv.result());
   if (next) globalThis.UKAI_DEBUG && console.log('[surasura] record by itself: window gone, next look after', new Date(next.nextAt).toLocaleTimeString());
-}).catch(() => {}));
+}).catch(() => {}); });
 chrome.runtime.onStartup.addListener(() => { flushOnce().catch(() => {}); });

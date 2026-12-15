@@ -13,6 +13,13 @@
   const ops = {
     seek: (a) => (site.seek ? site.seek(a.t) : (video().currentTime = a.t)),
     play: () => (site.play ? site.play() : video().play()),
+    // the <video> element's own play(), the walk's last try when the site's play does nothing: a refusal (Chrome's
+    // autoplay rule, NotAllowedError) is answered with its name, for the line's failure words
+    playVideo: async () => {
+      const v = video();
+      if (!v) return { error: 'no video' };
+      try { await v.play(); return { ok: true }; } catch (e) { return { error: String((e && e.name) || e) }; }
+    },
     pause: () => (site.pause ? site.pause() : video() && video().pause()),
     meta: () => (site.meta ? site.meta() : null),
     mute: (a) => { const v = video(); if (v) v.muted = !!a.on; },

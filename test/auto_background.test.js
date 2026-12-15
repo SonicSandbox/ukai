@@ -41,7 +41,8 @@ function event(on, name) {
 }
 
 // `hung`: Chrome calls that never answer (by name, e.g. 'windows.get'); `fastLock`: the lock's turn gives up at once
-function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null, slowJobs = null, fastLock = false } = {}) {
+// `playerReady`: the page's player answers ready to the quiet-until-ready wait
+function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null, slowJobs = null, fastLock = false, playerReady = false } = {}) {
   const on = {};
   const hung = new Set();
   const did = [];
@@ -49,7 +50,7 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
   const windows = new Set();
   const offscreen = { state: 'idle' };
   const chrome = {
-    storage: { local: store(local), session: store({}) },
+    storage: { local: store(local), session: store({}), onChanged: event(on, 'storage') },
     runtime: {
       getManifest: () => ({ version: '0.2.0', host_permissions: ['*://*.netflix.com/*', '*://*.disneyplus.com/*'], content_scripts: [] }),
       onMessage: event(on, 'message'),
@@ -75,7 +76,8 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
       get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('No tab'); return t; },
       remove: async (id) => { did.push(['tabs.remove', id]); tabs.splice(tabs.findIndex((t) => t.id === id), 1); },
       update: async (id, v) => { did.push(['tabs.update', id, v]); },
-      sendMessage: async (id, m) => { did.push(['tabs.sendMessage', id, plain(m)]); return { ok: true }; },
+      // the page's player answers ready (Record now's quiet-until-ready wait pauses it once)
+      sendMessage: async (id, m) => { did.push(['tabs.sendMessage', id, plain(m)]); return m.op === 'state' ? { result: { ok: true, apiReady: !!playerReady } } : { ok: true }; },
       onUpdated: event(on, 'updated'),
     },
     windows: {
@@ -174,7 +176,7 @@ test('on, an episode waits: Ukai\'s window opens without taking the focus, muted
   assert.deepStrictEqual(Object.keys(bg.chrome.storage.session.o.own), ['50'], 'its tab is one of Ukai\'s own');
   assert.strictEqual(bg.chrome.storage.session.o.auto.started, false);
   const notice = bg.did.find((d) => d[0] === 'tabs.sendMessage' && d[2].type === 'notice');
-  assert.ok(notice && notice[1] === 50 && /press Alt\+Shift\+S/.test(notice[2].text), JSON.stringify(notice));
+  assert.ok(notice && notice[1] === 50 && /Click the Ukai icon in this window's toolbar/.test(notice[2].text), JSON.stringify(notice));
 });
 
 test('a player in one of his tabs: no window', async () => {
@@ -318,4 +320,90 @@ test('the popup\'s status is answered while a queued subtitle\'s post hangs (nev
   // asked again while that post still hangs: no second flush beside it
   await within(bg.send({ type: 'status' }));
   assert.strictEqual(bg.calls.filter((u) => u.endsWith('/v1/online-subtitle')).length, 1);
+});
+
+// ---- Record now's one click (UKAI-AUTO-2) ----
+
+test('Record now: its window waits for the one click (armed, on the job pressed for) and its page says only what to click', async () => {
+  const bg = loadBackground({ local: { token: 'T' } });
+  const r = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  assert.ok(r.ok);
+  assert.deepStrictEqual(plain(bg.chrome.storage.session.o.armed), { tabId: r.tabId, windowId: r.windowId, job: 2 });
+  const made = bg.did.find((d) => d[0] === 'windows.create');
+  assert.notStrictEqual(made[1].focused, false, 'his press: the window comes to the front for the click');
+  await settle();
+  const notice = bg.did.find((d) => d[0] === 'tabs.sendMessage' && d[2].type === 'notice');
+  assert.ok(notice && notice[1] === r.tabId && /Click the Ukai icon/.test(notice[2].text), JSON.stringify(notice));
+});
+
+test('Record now: the click starts the run and the window is no longer armed; closing an armed window forgets it', async () => {
+  const bg = loadBackground({ local: { token: 'T' } });
+  const r = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  const s = await bg.send({ type: 'startBatch', tabId: r.tabId, streamId: 's', token: 'T', jobs: [JOB], windowId: r.windowId });
+  assert.deepStrictEqual(s, { ok: true });
+  await settle();
+  assert.strictEqual(bg.chrome.storage.session.o.armed, undefined);
+
+  const bg2 = loadBackground({ local: { token: 'T' } });
+  const r2 = await bg2.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  await bg2.on.removed(r2.windowId);
+  await settle();
+  assert.strictEqual(bg2.chrome.storage.session.o.armed, undefined);
+});
+
+test('another window closing leaves Record now\'s armed window alone', async () => {
+  const bg = loadBackground({ local: { token: 'T' } });
+  const r = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  await bg.on.removed(r.windowId + 7);
+  await settle();
+  assert.ok(bg.chrome.storage.session.o.armed);
+});
+
+test('once the capture is live the quiet-until-ready wait never pauses (a pause after the walk\'s play: "play did not start")', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, playerReady: true });
+  const r = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  await bg.send({ type: 'ownReady', tabId: r.tabId, windowId: r.windowId }); // the one click: the capture is live
+  await settle();
+  assert.ok(!bg.did.some((d) => d[0] === 'tabs.sendMessage' && d[2].op === 'pause'), JSON.stringify(bg.did.filter((d) => d[0] === 'tabs.sendMessage')));
+
+  // before any capture it still quiets Netflix's autoplay
+  const bg2 = loadBackground({ local: { token: 'T' }, playerReady: true });
+  await bg2.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  await settle();
+  assert.ok(bg2.did.some((d) => d[0] === 'tabs.sendMessage' && d[2].op === 'pause'));
+});
+
+test('Surasura\'s Settings turn Record by itself on: the back-off starts afresh, as ticking it in Ukai does', async () => {
+  const bg = loadBackground({ local: { token: 'T', autoBackoff: { misses: 3, nextAt: Date.now() + 3600000 } } });
+  bg.on.storage({ surasuraAuto: { oldValue: null, newValue: true } }, 'local');
+  await settle();
+  assert.strictEqual(bg.chrome.storage.local.o.autoBackoff, undefined);
+  // false, or the same value again: the back-off stays
+  const bg2 = loadBackground({ local: { token: 'T', autoBackoff: { misses: 3, nextAt: 1 } } });
+  bg2.on.storage({ surasuraAuto: { oldValue: true, newValue: true } }, 'local');
+  bg2.on.storage({ surasuraAuto: { oldValue: null, newValue: false } }, 'local');
+  await settle();
+  assert.ok(bg2.chrome.storage.local.o.autoBackoff);
+});
+
+test('Surasura says off: the minute\'s look opens nothing though Ukai\'s box is ticked', async () => {
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true, surasuraAuto: false } });
+  bg.on.alarm({ name: 'flush' });
+  await settle();
+  assert.ok(!bg.did.some((d) => d[0] === 'windows.create'));
+  assert.ok(!bg.calls.some((u) => u.endsWith('/v1/jobs')));
+});
+
+test('the capture goes live while the quiet wait asks the page for its state: no pause follows', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, playerReady: true });
+  const real = bg.chrome.tabs.sendMessage;
+  let tab = null;
+  bg.chrome.tabs.sendMessage = async (id, m) => {
+    // the one click lands while the page answers the state question
+    if (m.op === 'state' && tab !== null) await bg.send({ type: 'ownReady', tabId: tab.tabId, windowId: tab.windowId });
+    return real(id, m);
+  };
+  tab = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  await settle();
+  assert.ok(!bg.did.some((d) => d[0] === 'tabs.sendMessage' && d[2].op === 'pause'));
 });
