@@ -1,9 +1,10 @@
-importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js');
+importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js', 'yt_auto.js', 'watch_log.js');
 const D = self.SurasuraDelivery;
 const H = self.SurasuraHosts;
 const A = self.SurasuraAuto;
 const S = self.UkaiStats;
 const Y = self.UkaiYtAuto;
+const WL = self.UkaiWatchLog;
 const deps = {
   fetch: (...a) => fetch(...a),
   storage: {
@@ -395,7 +396,7 @@ async function showNotice(tabId) {
   }
 }
 
-const OWN = new Set(['runLog', 'docStart', 'pair', 'forgetToken', 'muteTab', 'startHere', 'tabAlive', 'captureLive', 'runEnded', 'settled', 'openFailed', 'openOk', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab', 'stats', 'ytOpened', 'ytPlayed', 'ytLeft']);
+const OWN = new Set(['runLog', 'docStart', 'pair', 'forgetToken', 'muteTab', 'startHere', 'tabAlive', 'captureLive', 'runEnded', 'settled', 'openFailed', 'openOk', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab', 'stats', 'ytOpened', 'watched']);
 
 // Only a tab Ukai opened itself, or the one he lent with his press for the run on now, may be recorded, un-muted,
 // muted, paged or navigated (never another of his tabs).
@@ -546,19 +547,24 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       // Add YouTube videos I open (src/yt_auto.js): the content script on a YouTube watch page (top frame only)
       case 'ytOpened': {
         if (!fromYoutube(sender)) return { ok: false };
-        const r = await Y.opened(ytEnv, m.video, m.audio);
+        const r = await Y.opened(ytEnv, m.video, m.audio, sender.tab.id);
         if (r === 'added') await S.drop(chrome.storage.session, { site: 'youtube', id: m.video }); // its line asks again
         globalThis.UKAI_DEBUG && console.log('[surasura] youtube add:', m.video, r);
         return { ok: true, did: r };
       }
-      case 'ytPlayed': {
-        if (!fromYoutube(sender)) return { ok: false };
-        return { ok: await Y.played(ytEnv, m.video, m.seconds, m.ended === true) };
-      }
-      case 'ytLeft': {
-        if (!fromYoutube(sender)) return { ok: false };
-        await Y.left(ytEnv, m.video);
-        ytSweepSoon();
+      // A Japanese video's seconds (a content script, top frame only; src/watch_log.js): when its tab hides and once
+      // when he leaves it (`done`). Into the watch-time log, and a YouTube video Ukai follows its seconds; never a run's
+      // own tab (the walk plays lines for clips: not his watching).
+      case 'watched': {
+        const site = WATCH_SITES[m.site];
+        if (!site || !sender || !sender.tab || typeof sender.tab.id !== 'number' || sender.frameId > 0 ||
+          !H.isSiteUrl(sender.url || sender.tab.url, [site]) || (m.site !== 'youtube' && (await isOwn(sender.tab.id)))) return { ok: false };
+        if (m.site === 'youtube') {
+          await Y.played(ytEnv, m.video, m.seconds, m.ended === true, sender.tab.id);
+          if (m.done) await Y.left(ytEnv, m.video);
+        }
+        await WL.played(logEnv, { site: m.site, video: m.video, language: m.language, start: m.start, seconds: m.seconds, done: m.done === true }, sender.tab.id);
+        if (m.done) ytSweepSoon();
         return { ok: true };
       }
     }
@@ -639,7 +645,11 @@ const ytEnv = {
     return r.status === 'ok' ? { contract: hi.contract, language: r.stats.language, in: !!r.stats.in_library } : null;
   },
   add: (token, url) => D.postYoutube(token, [url], deps.fetch, true),
-  report: (token, body) => D.postWatched(token, body, deps.fetch),
+  report: async (token, body) => {
+    const r = await D.postWatched(token, body, deps.fetch);
+    if (r.status === 'ok' && r.put_back) await S.drop(chrome.storage.session, { site: 'youtube', id: body.video }); // its line: in again
+    return r;
+  },
   showing: async () => { // (a query that fails throws: no report goes on a guess)
     const tabs = await chrome.tabs.query({ url: ['*://*.youtube.com/*'] });
     return new Set(tabs.map((t) => S.videoOf(t.url || '')).filter((v) => v && v.site === 'youtube').map((v) => v.id));
@@ -650,13 +660,30 @@ const ytEnv = {
     return p;
   },
 };
-// a moment after a leave or a closed tab: the page's last seconds land first
+// The watch-time log (src/watch_log.js): `watchLog` (local storage), the sessions open and ended; sent when he leaves a
+// video (with the leave's sweep below) and, after a failed report, on the minute's look Ukai already makes.
+const WATCH_SITES = { youtube: 'youtube.com', netflix: 'netflix.com', disneyplus: 'disneyplus.com' };
+const logEnv = {
+  now: () => Date.now(),
+  get: async (k) => (await chrome.storage.local.get(k))[k],
+  set: (k, v) => chrome.storage.local.set({ [k]: v }),
+  token: async () => (await chrome.storage.local.get('token')).token || null,
+  post: (token, sessions) => D.postWatchLog(token, sessions, deps.fetch),
+  locked: (fn) => ytEnv.locked(fn),
+};
+// a moment after a leave or a closed tab: the page's last seconds land first; then one report each
 let ytTimer = null;
 function ytSweepSoon() {
   clearTimeout(ytTimer);
   ytTimer = setTimeout(() => {
     Y.sweep(ytEnv).then((r) => r.sent.length && globalThis.UKAI_DEBUG && console.log('[surasura] youtube watched:', r.sent), () => {});
+    WL.flush(logEnv).catch(() => {});
   }, 1500);
+}
+// a tab closed or gone off a video site: its videos are left (their pages' own word may not have come)
+async function watchTabGone(tabId) {
+  await Y.tabGone(ytEnv, tabId);
+  await WL.tabGone(logEnv, tabId);
 }
 
 chrome.alarms.create('flush', { periodInMinutes: 1 });
@@ -667,6 +694,7 @@ chrome.alarms.onAlarm.addListener((a) => {
     autoTick();
     badgeAll().catch(() => {});
     Y.sweep(ytEnv).catch(() => {}); // a report Surasura was too busy for, a leave not heard
+    WL.flush(logEnv).catch(() => {}); // watch time a failed report left (it waits out its back-off)
   }
 });
 // a tab of his becoming a player: at once, not at the next minute (the waiting window closes, a run stops); his own
@@ -676,13 +704,14 @@ chrome.tabs.onUpdated.addListener((id, info) => {
   if (info.url && H.isWatchUrl(info.url)) autoTick();
   if (info.url || info.status === 'loading') lentMoved(id, info.url).catch(() => {}); // no url: a site Ukai can't see
   if (info.url) badgeTab(id, info.url).catch(() => {});
+  if (info.url && !H.isSiteUrl(info.url, Object.values(WATCH_SITES))) watchTabGone(id).catch(() => {}); // off the sites
   if (info.url) ytSweepSoon(); // a tab moved off a video Ukai added (its page's own leave may not have been heard)
   // a page's load clears its tab's mark (an in-page move doesn't): set again from the kept figures
   if (info.status === 'complete') chrome.tabs.get(id).then((t) => t.url && badgeTab(id, t.url)).catch(() => {});
 });
 chrome.tabs.onRemoved.addListener((id) => {
   leaveLent(id, 'stopped (the tab was closed)').catch(() => {});
-  ytSweepSoon();
+  watchTabGone(id).catch(() => {}).then(ytSweepSoon);
 });
 // Surasura's Settings turning Record by itself on (hello's `auto_record`, src/delivery.js) starts afresh, as ticking
 // it here does: no back-off left from earlier windows

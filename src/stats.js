@@ -48,7 +48,8 @@
     if (s.young_words && s.young_words.length) blocks.push('🌱 Young\n' + list(s.young_words, s.young_more));
     const cards = s.cards > 0 ? bits.slice(1).join(' · ') : '';
     return { pct, band: counted && BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), hint: blocks.join('\n\n'),
-      bare: !counted && s.new == null, cards }; // bare: nothing counted yet, the line says only that it's in Surasura
+      bare: !counted && s.new == null, cards, removed: s.removed === true }; // bare: nothing counted yet, the line says
+    // only that it's in Surasura; removed: in his Removed (its figures still shown: a real watch brings it back)
   }
 
   // The icon's mark: "72%" in its band's colour; nothing with no figure.

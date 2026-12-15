@@ -65,6 +65,7 @@
         "src/debug.js",
         "src/parsers.js",
         "src/sites/netflix.js",
+        "src/watch_log.js",
         "src/content.js"
       ],
       "run_at": "document_start"
@@ -90,6 +91,7 @@
         "src/debug.js",
         "src/parsers.js",
         "src/sites/disneyplus.js",
+        "src/watch_log.js",
         "src/content.js"
       ],
       "run_at": "document_start"
@@ -110,7 +112,7 @@
         "https://www.youtube.com/*"
       ],
       "js": [
-        "src/yt_auto.js",
+        "src/watch_log.js",
         "src/yt_watch.js"
       ],
       "run_at": "document_start"

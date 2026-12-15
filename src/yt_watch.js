@@ -1,12 +1,11 @@
 // YouTube watch pages, in Ukai's own world: the video on the page, from the page's own data (src/sites/youtube_page.js)
-// -> `ytOpened` to the background (its audio, for Add YouTube videos I open). Only for a video the background follows
-// (it answered `added` / `followed`): the seconds it plays (no ad, not paused) -> `ytPlayed` every few seconds, at a
-// pause, at its end, and a word every HERE_MS while the page still shows it (paused, or in YouTube's miniplayer while he
-// browses); leaving it -> `ytLeft` (the background's report, src/yt_auto.js sweep). Seconds played before the
-// background's answer are kept and handed over with it. Nothing is put on YouTube's page.
+// -> `ytOpened` to the background, for a Japanese one only (Add YouTube videos I open). For a Japanese video, the seconds
+// it plays (no ad, not paused, heard: src/watch_log.js meter) -> `watched` when the tab hides and once when he leaves it
+// (another video, a page with no video and no miniplayer, the page gone): the background's watch report
+// (src/yt_auto.js sweep) and the watch-time log (src/watch_log.js). Measured from the video's own events and the page's:
+// no timer, no interval, nothing per frame, no word while he watches. Nothing is put on YouTube's page.
 (function () {
-  const Y = self.UkaiYtAuto;
-  const HERE_MS = 20000;
+  const L = self.UkaiWatchLog;
   const idOf = () => {
     try {
       const u = new URL(location.href);
@@ -16,74 +15,56 @@
   };
   // YouTube's miniplayer: the video plays on in a corner while he browses (the address is no longer the video's)
   const mini = () => !!document.querySelector('ytd-app[miniplayer-is-active]');
-  // a message to the background -> its answer, or null; never throws (the extension reloaded: this page is cut off)
+  // a message to the background; never throws (the extension reloaded: this page is cut off)
   const ask = (m) => { try { return chrome.runtime.sendMessage(m).catch(() => null); } catch (e) { return Promise.resolve(null); } };
-
-  let video = null, c = null, ended = false, wasPlaying = false, seen = false, follow = null, lastTold = 0;
   const player = () => document.querySelector('#movie_player video.html5-main-video') || document.querySelector('#movie_player video');
   const adShowing = () => !!document.querySelector('#movie_player.ad-showing');
+  const on = (v) => L.counting(v, adShowing());
 
-  // what it owes, to the background: only for a video it follows (`force`: a pause, the end, leaving)
-  function hand(force) {
-    if (!video || follow !== true) return;
-    const now = Date.now();
-    const s = c.take(now, force);
-    if (s > 0 || (force && ended) || now - lastTold >= HERE_MS) { // (nothing owed: only the end, or a word now and then)
-      lastTold = now;
-      ask({ type: 'ytPlayed', video, seconds: s, ended });
+  // the video this page shows: {video, start, m (its meter), ja (the page's data said Japanese audio), ended, seen}
+  let cur = null;
+
+  // what it played, to the background: only for a Japanese video. `done`: he left it (its session ends).
+  function hand(done) {
+    if (!cur) return;
+    const v = player();
+    const s = cur.m.take(Date.now(), !done && on(v), v);
+    if (cur.ja && (s > 0 || done)) {
+      ask({ type: 'watched', site: 'youtube', video: cur.video, language: 'ja', start: cur.start, seconds: s, ended: cur.ended, done: !!done });
     }
   }
-  function leave() {
-    if (!video || follow !== true) return;
-    hand(true);
-    ask({ type: 'ytLeft', video });
-  }
-  // the video the page shows now (the miniplayer keeps the last one); a change starts afresh
+  // the video the page shows now (the miniplayer keeps the last one); a change ends the last one's session
   function sync() {
-    const id = idOf() || (video && mini() ? video : null);
-    if (id === video) return;
-    leave();
-    video = id;
-    c = Y.clock();
-    ended = false;
-    wasPlaying = false;
-    seen = false;
-    follow = null;
-    lastTold = Date.now();
+    const id = idOf() || (cur && mini() ? cur.video : null);
+    if (id === (cur && cur.video)) return;
+    hand(true);
+    cur = id ? { video: id, start: Date.now(), m: L.meter(), ja: false, ended: false, seen: false } : null;
   }
 
   window.addEventListener('message', (ev) => {
     const d = ev.data;
     if (ev.source !== window || !d || d.ukai !== 'yt-page') return;
     sync();
-    if (!video || d.video !== video || follow !== null) return; // only the video this page shows now, once
-    follow = false; // until the background answers
-    const v = video;
-    ask({ type: 'ytOpened', video: v, audio: d.audio === 'ja' || d.audio === 'other' ? d.audio : null }).then((r) => {
-      if (v !== video) return;
-      follow = !!r && (r.did === 'added' || r.did === 'followed');
-      if (follow) hand(true); // the seconds played meanwhile
-    });
+    if (!cur || d.video !== cur.video || cur.ja || d.audio !== 'ja') return; // only this video, once, a Japanese one
+    cur.ja = true;
+    ask({ type: 'ytOpened', video: cur.video, audio: 'ja' });
   });
 
-  function step() {
-    sync();
-    if (!video) return;
+  // the main video's own events: each closes the span so far and opens the next if it still counts
+  function media(ev) {
     const v = player();
+    if (!v || ev.target !== v) return; // (a preview elsewhere on the page)
+    sync();
+    if (!cur) return;
     const ad = adShowing();
-    const playing = !!v && !v.paused && !v.ended && !ad;
-    if (playing) seen = true;
-    c.step(Date.now(), playing);
+    if (ev.type === 'playing' && !ad) cur.seen = true;
     // its end: only once this video has played here (the player may still say "ended" from the last one a moment)
-    if (v && v.ended && !ad && seen) ended = true;
-    hand(wasPlaying && !playing);
-    wasPlaying = playing;
+    if (ev.type === 'ended' && !ad && cur.seen) cur.ended = true;
+    cur.m.mark(Date.now(), on(v), v);
   }
+  for (const name of L.EVENTS) document.addEventListener(name, media, true); // (media events don't bubble: caught on the way down)
+  document.addEventListener('yt-navigate-finish', sync);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hand(false); });
+  window.addEventListener('pagehide', () => { hand(true); cur = null; });
   sync();
-  setInterval(step, 1000);
-  // the end of the video itself (media events don't bubble: caught on the way down)
-  document.addEventListener('ended', (ev) => {
-    if (ev.target === player() && !adShowing() && video && seen) { ended = true; hand(true); }
-  }, true);
-  window.addEventListener('pagehide', leave);
 })();

@@ -199,12 +199,12 @@ function loadContent() {
   const ctx = vm.createContext({
     window: win, JSON, Date, Object, Array, Set, Map, Promise, String, Number, Math, URL, console: { log() {} },
     setTimeout, clearTimeout, setInterval() {},
-    document: { title: 'Netflix', querySelector: () => null },
+    document: { title: 'Netflix', querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
     location: { href: 'https://www.netflix.com/watch/81947282?trackId=1', hostname: 'www.netflix.com' },
     chrome: { runtime: { onMessage: { addListener(f) { onMsg = f; } }, sendMessage: async (m) => { sent.push(plain(m)); return { ok: true }; } } },
   });
   ctx.self = ctx;
-  for (const f of ['src/parsers.js', 'src/sites/netflix.js', 'src/content.js']) vm.runInContext(read(f), ctx, { filename: f });
+  for (const f of ['src/parsers.js', 'src/sites/netflix.js', 'src/watch_log.js', 'src/content.js']) vm.runInContext(read(f), ctx, { filename: f });
   const fire = (k, e) => (on[k] || []).forEach((f) => f(e));
   const ask = (m) => new Promise((resolve) => { onMsg(m, {}, (r) => resolve(plain(r))); });
   return { fire, ask, sent };

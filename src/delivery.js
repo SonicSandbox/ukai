@@ -399,8 +399,8 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  // The one report when he leaves a video Ukai added by itself (CONTRACT.md v5, POST /v1/youtube/watched):
-  // `report` {schema: 1, video, seconds, ended} -> {status: 'ok', removed, why} | busy (503: its transcript still coming,
+  // The one report when he leaves a video Ukai follows (CONTRACT.md v5, POST /v1/youtube/watched):
+  // `report` {schema: 1, video, seconds, ended} -> {status: 'ok', removed, put_back, why} | busy (503: its transcript still coming,
   // no library open) | offline | badtoken | {status: 'rejected', why} (a body it can't take, an older Surasura's 404)
   async function postWatched(token, report, fetchFn) {
     const d = await door(fetchFn);
@@ -417,12 +417,35 @@
     if (r.status === 503) return { status: 'busy' };
     let j = null;
     try { j = await r.json(); } catch (e) { /* ignore */ }
-    if (r.status === 200 && j && j.ok) return { status: 'ok', removed: j.removed === true, why: j.why || null };
+    if (r.status === 200 && j && j.ok) return { status: 'ok', removed: j.removed === true, put_back: j.put_back === true, why: j.why || null };
     if (r.status >= 500) return { status: 'busy' };
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, postWatched };
+  // The watch-time log's report (CONTRACT.md v5, POST /v1/watch-log): `sessions` [{site, video, language, start,
+  // seconds}] -> {status: 'ok', kept} | busy (503) | offline | badtoken | {status: 'rejected', why} (a bad body, an older
+  // Surasura's 404: let go)
+  async function postWatchLog(token, sessions, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
+    let r;
+    try {
+      r = await bounded(fetchFn(d.url + '/v1/watch-log', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1, sessions }) }), STATS_MS, 'late');
+    } catch (e) {
+      if (e && e.message === 'late') return { status: 'busy' };
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
+    if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
+    if (r.status === 503) return { status: 'busy' };
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* ignore */ }
+    if (r.status === 200 && j && j.ok) return { status: 'ok', kept: j.kept };
+    if (r.status >= 500) return { status: 'busy' };
+    return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
+  }
+
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, postWatched, postWatchLog };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

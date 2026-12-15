@@ -5,7 +5,8 @@
 // What a wrong answer would cost a learner: an English video, or one with only Japanese subtitles, added to his
 // Japanese library; a Japanese video added to his Chinese one; a video he took out added back each time he opens it;
 // a video he watched for an hour reported as a short watch (and taken out); the same video asked for over and over
-// while Surasura's downloader is off; ad seconds counted as his watching.
+// while Surasura's downloader is off; ad seconds counted as his watching; a video in his Removed he opens again never
+// followed (so a real watch can't bring it back); a page that pings the background while he watches.
 const test = require('node:test');
 const assert = require('node:assert');
 const vm = require('node:vm');
@@ -64,22 +65,6 @@ test('the player data of the last video (YouTube swaps videos in one page) or a 
   assert.strictEqual(Y.audioOf(null), null);
 });
 
-test('the clock counts only seconds playing, never more than a step\'s worth at once, handed over every few seconds', () => {
-  const c = Y.clock();
-  c.step(0, true);
-  c.step(1000, true);
-  c.step(2000, true);
-  assert.strictEqual(c.take(2000, false), 0, 'not due yet');
-  c.step(3000, false); // paused at this look: the second it paused in isn't counted, nor anything after
-  c.step(4000, false);
-  c.step(5000, true);
-  c.step(65000, true); // the tab slept a minute: one step counts at most STEP_MS
-  assert.strictEqual(c.take(5100, false), 4, '1 + 1 + 2');
-  assert.strictEqual(c.take(5200, true), 0, 'handed over: nothing owed');
-  c.step(66000, true);
-  assert.strictEqual(c.take(66000, true), 1, 'a forced hand-over (a pause, the end, leaving) comes at once');
-});
-
 // ---- the background's decisions (a fake env) ----
 function env({ on = true, token = 'T', lib = { contract: 5, language: 'ja', in: false }, add = () => ({ status: 'ok', queued: 1 }),
   report = () => ({ status: 'ok', removed: false }), showing = [] } = {}) {
@@ -132,9 +117,9 @@ test('nothing is asked: the option off, not Japanese, not paired, a Surasura bef
   assert.strictEqual(await Y.opened(env(), V + '; drop', 'ja'), 'failed');
 });
 
-test('a video in his Removed, or a no from Surasura (downloader off, no risk OK), is not asked again for a day', async () => {
-  for (const [answer, did] of [[{ status: 'ok', queued: 0, removed: true }, 'removed'],
-    [{ status: 'refused', why: 'Surasura\'s YouTube downloader is off' }, 'refused']]) {
+test('a no from Surasura (downloader off, no risk OK, in already) is not asked again for a day', async () => {
+  for (const [answer, did] of [[{ status: 'refused', why: 'Surasura\'s YouTube downloader is off' }, 'refused'],
+    [{ status: 'ok', queued: 0, removed: false }, 'in']]) {
     const e = env({ add: () => answer });
     assert.strictEqual(await Y.opened(e, V, 'ja'), did);
     assert.deepStrictEqual(e.local.ytAuto, {}, 'not followed');
@@ -143,6 +128,20 @@ test('a video in his Removed, or a no from Surasura (downloader off, no risk OK)
     assert.strictEqual(await Y.opened(e, V, 'ja'), did, 'a day later: asked again');
     assert.strictEqual(e.did.adds.length, 2);
   }
+});
+
+test('a video in his Removed is followed at each open, never skipped: its watch goes to Surasura (a real one brings it back)', async () => {
+  let answer = { status: 'ok', queued: 0, removed: true };
+  const e = env({ add: () => answer, report: () => ({ status: 'ok', removed: false, put_back: false, why: 'in Removed: watched too briefly to bring back' }) });
+  assert.strictEqual(await Y.opened(e, V, 'ja', 7), 'removed');
+  assert.strictEqual(e.local.ytAuto[V].state, 'removed');
+  assert.strictEqual(e.local.ytSkip, undefined, 'never skipped');
+  assert.strictEqual(await Y.played(e, V, 40, false, 7), true, 'its seconds count');
+  await Y.left(e, V);
+  assert.deepStrictEqual(await Y.sweep(e), { sent: [V], kept: [] });
+  assert.deepStrictEqual(e.did.reports, [{ schema: 1, video: V, seconds: 40, ended: false }]);
+  assert.strictEqual(await Y.opened(e, V, 'ja'), 'removed', 'opened again: asked and followed again');
+  assert.strictEqual(e.did.adds.length, 2);
 });
 
 test('Surasura not answering or busy: nothing kept, the next open asks again', async () => {
@@ -167,15 +166,15 @@ test('two opens of one video at once (two tabs) send one add', async () => {
   assert.strictEqual(e.did.adds.length, 1);
 });
 
-test('his seconds count only for a video Ukai added, each hand-over capped, and the end sticks', async () => {
+test('his seconds count only for a video Ukai follows, each hand-over capped, and the end sticks', async () => {
   const e = env();
   assert.strictEqual(await Y.played(e, V, 30, false), false, 'not added: nothing kept');
   await Y.opened(e, V, 'ja');
   assert.strictEqual(await Y.played(e, V, 4.5, false), true);
-  await Y.played(e, V, 500, false); // a hand-over can't claim more than a minute
+  await Y.played(e, V, 1e9, false); // a hand-over can't claim more than MAX_DELTA (6 hours)
   await Y.played(e, V, 5, true);
   await Y.played(e, V, 5, false);
-  assert.deepStrictEqual([e.local.ytAuto[V].seconds, e.local.ytAuto[V].ended], [74.5, true]);
+  assert.deepStrictEqual([e.local.ytAuto[V].seconds, e.local.ytAuto[V].ended], [4.5 + Y.MAX_DELTA + 10, true]);
   for (const bad of [-1, NaN, Infinity, '30', null]) assert.strictEqual(await Y.played(e, V, bad, false), false, String(bad));
 });
 
@@ -205,23 +204,14 @@ test('the one report goes once he left it (its page said so) and no tab shows it
   assert.strictEqual(e.did.reports.length, 1);
 });
 
-test('YouTube\'s miniplayer: no tab\'s address shows the video, but its page still speaks: never reported meanwhile', async () => {
+test('a tab closed (or gone to another site) unheard: reported; a page quiet for any time is never taken as left', async () => {
   const e = env();
-  await Y.opened(e, V, 'ja');
-  await Y.played(e, V, 30, false); // he browses Home; the video plays on in the corner
-  e.tick(Y.QUIET_MS - 1000);
-  await Y.played(e, V, 5, false);
-  e.tick(Y.QUIET_MS - 1000);
-  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] });
-  assert.strictEqual(e.did.reports.length, 0);
-});
-
-test('a tab closed unheard (no word from its page): reported once its page has been quiet a while', async () => {
-  const e = env();
-  await Y.opened(e, V, 'ja');
-  await Y.played(e, V, 50, false);
-  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] }, 'it spoke a moment ago');
-  e.tick(Y.QUIET_MS + 1);
+  await Y.opened(e, V, 'ja', 7);
+  await Y.played(e, V, 50, false, 7);
+  e.tick(6 * 3600 * 1000); // paused for hours, or in YouTube's miniplayer while he browses: no word is asked of it
+  assert.deepStrictEqual(await Y.sweep(e), { sent: [], kept: [] }, 'its page never said it left');
+  assert.strictEqual(await Y.tabGone(e, 8), false, 'another tab: nothing');
+  assert.strictEqual(await Y.tabGone(e, 7), true);
   assert.deepStrictEqual(await Y.sweep(e), { sent: [V], kept: [] });
   assert.strictEqual(e.did.reports[0].seconds, 50);
 });
@@ -329,12 +319,13 @@ test('at most KEPT videos are followed: the oldest go first', async () => {
 });
 
 // ---- the content scripts on a fake watch page ----
-// `answer(m)`: the background's answer to a message (default: it follows every video)
-function page(href, { player = null, initial = null, answer = (m) => (m.type === 'ytOpened' ? { ok: true, did: 'added' } : { ok: true }) } = {}) {
+// `answer(m)`: the background's answer to a message (default: it follows every video). `noTimers`: any timer or interval
+// the page's scripts start throws (the watch script measures from events only).
+function page(href, { player = null, initial = null, noTimers = false, answer = (m) => (m.type === 'ytOpened' ? { ok: true, did: 'added' } : { ok: true }) } = {}) {
   const posted = [], sent = [], listeners = {}, docListeners = {};
   let interval = null;
   const timers = [];
-  const video = { paused: true, ended: false };
+  const video = { paused: true, ended: false, seeking: false, readyState: 4, muted: false, volume: 1, currentTime: 0, currentSrc: 'blob:https://www.youtube.com/v1', playbackRate: 1 };
   const moviePlayer = { className: '', getPlayerResponse: () => (typeof player === 'function' ? player() : player) };
   const app = { mini: false };
   const location = { href, origin: 'https://www.youtube.com' };
@@ -343,6 +334,7 @@ function page(href, { player = null, initial = null, answer = (m) => (m.type ===
     addEventListener: (n, f) => { (listeners[n] = listeners[n] || []).push(f); },
   };
   const document = {
+    visibilityState: 'visible',
     getElementById: (id) => (id === 'movie_player' ? moviePlayer : null),
     querySelector: (q) => {
       if (q === '#movie_player.ad-showing') return moviePlayer.className.includes('ad-showing') ? moviePlayer : null;
@@ -356,8 +348,10 @@ function page(href, { player = null, initial = null, answer = (m) => (m.type ===
   const ctx = {
     window: win, document, location, URL, JSON, Math, Number, String, Set, Object, Array, Promise,
     Date: { now: () => now },
-    setTimeout: (f, ms) => { timers.push(f); return timers.length; }, clearTimeout: () => {},
-    setInterval: (f) => { interval = f; return 1; },
+    setTimeout: (f, ms) => { if (noTimers) throw new Error('a timer for watch time'); timers.push(f); return timers.length; }, clearTimeout: () => {},
+    setInterval: (f) => { if (noTimers) throw new Error('an interval for watch time'); interval = f; return 1; },
+    requestAnimationFrame: () => { throw new Error('a per-frame callback for watch time'); },
+    MutationObserver: function () { throw new Error('a MutationObserver for watch time'); },
     ytInitialPlayerResponse: initial,
     chrome: { runtime: { sendMessage: (m) => { sent.push(JSON.parse(JSON.stringify(m))); return Promise.resolve(answer(m)); } } },
   };
@@ -365,17 +359,19 @@ function page(href, { player = null, initial = null, answer = (m) => (m.type ===
   win.self = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('src/yt_auto.js'), ctx, { filename: 'yt_auto.js' });
+  vm.runInContext(read('src/watch_log.js'), ctx, { filename: 'watch_log.js' });
   return {
-    ctx, posted, sent, video, moviePlayer, location, timers, app,
+    ctx, posted, sent, video, moviePlayer, location, timers, app, document, docListeners,
     run: (f) => vm.runInContext(read(f), ctx, { filename: f }),
     fire: (n, ev) => (docListeners[n] || []).forEach((f) => f(ev || {})),
     winFire: (n, ev) => (listeners[n] || []).forEach((f) => f(ev || {})),
-    second: () => { now += 1000; interval(); },
+    // the video's own event at `t` seconds (the page's clock), the video's own clock moved to `ct`
+    media: (n, t, ct) => { now = t * 1000; if (ct !== undefined) video.currentTime = ct; (docListeners[n] || []).forEach((f) => f({ type: n, target: video })); },
+    at: (t) => { now = t * 1000; },
     goTo: (h) => { location.href = h; },
     message: (data, source) => (listeners.message || []).forEach((f) => f({ source: source || win, data })),
   };
 }
-const played = (p) => p.sent.filter((m) => m.type === 'ytPlayed').map((m) => m.seconds);
 
 test('the page script: the player\'s own data for this video, told once; the last video\'s data waited out', async () => {
   let pr = response({ id: 'zzzzzzzzzzz', title: '前の動画' }); // the player still holds the last video's data
@@ -411,98 +407,136 @@ test('the page script: the first page\'s own data before the player has it; a pa
   assert.deepStrictEqual(broken.posted, []);
 });
 
-test('the watch script: the page\'s word for this video only, from the page itself; its seconds without ads; the end; leaving', async () => {
-  const p = page(W);
+const watched = (p) => p.sent.filter((m) => m.type === 'watched');
+
+test('the watch script: a Japanese video only, from the page itself; its seconds from the video\'s own events (no ad, heard, playing); a word at a hidden tab and one when he leaves', async () => {
+  const p = page(W, { noTimers: true });
   p.run('src/yt_watch.js');
   p.message({ ukai: 'yt-page', video: 'rilgdFUWzt8', audio: 'ja' }); // another video's (a late word): ignored
   p.message({ ukai: 'yt-page', video: V, audio: 'ja' }, {}); // not from the page's own window: ignored
-  p.message({ ukai: 'yt-page', video: V, audio: '<b>' });
-  await settle();
-  assert.deepStrictEqual(p.sent[0], { type: 'ytOpened', video: V, audio: null });
-  p.sent.length = 0;
+  p.message({ ukai: 'yt-page', video: V, audio: '<b>' }); // no signal: not Japanese
+  assert.deepStrictEqual(p.sent, []);
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' }); // yt-player-updated again: told once
+  assert.deepStrictEqual(p.sent, [{ type: 'ytOpened', video: V, audio: 'ja' }]);
   p.video.paused = false;
-  for (let i = 0; i < 6; i++) p.second(); // 5 seconds played, handed over at the fifth
-  p.moviePlayer.className = 'html5-video-player ad-showing'; // an ad: not his watching
-  for (let i = 0; i < 4; i++) p.second();
+  p.media('playing', 0, 0);
+  p.moviePlayer.className = 'html5-video-player ad-showing'; // an ad: its own source in the same element
+  p.video.currentSrc = 'blob:https://www.youtube.com/ad';
+  p.media('emptied', 10, 0);
+  p.media('playing', 10, 0);
   p.moviePlayer.className = 'html5-video-player';
-  p.second();
-  p.second();
+  p.video.currentSrc = 'blob:https://www.youtube.com/v1';
+  p.media('emptied', 15, 10);
+  p.media('playing', 15, 10);
+  p.video.muted = true; // the sound off: not his watching
+  p.media('volumechange', 20, 15);
+  p.video.muted = false;
+  p.media('volumechange', 30, 25);
   p.video.paused = true;
-  p.second(); // the pause hands over what is owed
-  // 5 s before the ad (4 at the five-second hand-over, 1 when the ad stopped the clock), 1 after it: never the ad's 4
-  assert.deepStrictEqual(played(p), [4, 1, 1]);
+  p.media('pause', 35, 30);
+  assert.deepStrictEqual(p.sent.length, 1, 'no word while he watches');
+  p.document.visibilityState = 'hidden'; // another tab: what is owed so far goes (a page closing may not be heard)
+  p.fire('visibilitychange');
+  assert.deepStrictEqual(watched(p), [{ type: 'watched', site: 'youtube', video: V, language: 'ja', start: 0, seconds: 20, ended: false, done: false }]);
+  p.document.visibilityState = 'visible';
+  p.video.paused = false;
+  p.media('playing', 45, 30);
+  p.video.paused = true;
   p.video.ended = true;
-  p.fire('ended', { target: p.video });
-  assert.deepStrictEqual(p.sent.at(-1), { type: 'ytPlayed', video: V, seconds: 0, ended: true });
-  p.sent.length = 0;
+  p.media('pause', 50, 35);
+  p.media('ended', 50, 35);
   p.goTo('https://www.youtube.com/watch?v=rilgdFUWzt8'); // autoplay's next video in the same page
-  p.second(); // (the player still says "ended" from the last one a moment)
-  assert.deepStrictEqual(p.sent, [{ type: 'ytPlayed', video: V, seconds: 0, ended: true }, { type: 'ytLeft', video: V }]);
+  p.at(52);
+  p.fire('yt-navigate-finish');
+  assert.deepStrictEqual(watched(p).at(-1), { type: 'watched', site: 'youtube', video: V, language: 'ja', start: 0, seconds: 5, ended: true, done: true });
   p.message({ ukai: 'yt-page', video: 'rilgdFUWzt8', audio: 'ja' });
-  await settle();
-  p.sent.length = 0;
   p.video.ended = false;
+  p.winFire('pagehide');
+  assert.deepStrictEqual(watched(p).at(-1), { type: 'watched', site: 'youtube', video: 'rilgdFUWzt8', language: 'ja', start: 52000, seconds: 0, ended: false, done: true },
+    'never "ended" from the video before it');
+  assert.strictEqual(watched(p).length, 3);
+});
+
+test('the watch script: a video not Japanese is never told (no ytOpened, no seconds)', () => {
+  const p = page(W, { noTimers: true });
+  p.run('src/yt_watch.js');
+  p.message({ ukai: 'yt-page', video: V, audio: 'other' });
+  p.video.paused = false;
+  p.media('playing', 0, 0);
   p.video.paused = true;
-  p.second();
+  p.media('pause', 600, 600);
   p.winFire('pagehide');
-  assert.deepStrictEqual(p.sent, [{ type: 'ytLeft', video: 'rilgdFUWzt8' }], 'never "ended" from the video before it');
+  assert.deepStrictEqual(p.sent, []);
 });
 
-test('the watch script: the seconds played before the background answers are handed over with its answer', async () => {
-  let answered;
-  const gate = new Promise((r) => { answered = r; });
-  const p = page(W, { answer: (m) => (m.type === 'ytOpened' ? gate : { ok: true }) });
+test('the watch script: a seek, buffering, a sleeping computer: only the time it played counts', () => {
+  const p = page(W, { noTimers: true });
   p.run('src/yt_watch.js');
   p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
   p.video.paused = false;
-  for (let i = 0; i < 9; i++) p.second();
-  assert.deepStrictEqual(played(p), [], 'nothing handed over before the answer');
-  answered({ ok: true, did: 'added' });
-  await settle();
-  assert.deepStrictEqual(played(p), [8]);
-});
-
-test('the watch script: a video the background doesn\'t follow (option off, not Japanese) is never reported or woken for', async () => {
-  const p = page(W, { answer: (m) => (m.type === 'ytOpened' ? { ok: true, did: 'off' } : { ok: true }) });
-  p.run('src/yt_watch.js');
-  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
-  await settle();
-  p.video.paused = false;
-  for (let i = 0; i < 40; i++) p.second();
+  p.media('playing', 0, 0);
+  p.video.seeking = true; // he jumps ahead a minute: the seconds before it count, the jump doesn't
+  p.media('seeking', 10, 70);
+  p.video.seeking = false;
+  p.media('seeked', 11, 70);
+  p.video.readyState = 2; // buffering
+  p.media('waiting', 20, 79);
+  p.video.readyState = 4;
+  p.media('playing', 25, 79);
+  // the computer slept an hour with the video "playing": its own clock moved 5 s
+  p.video.paused = true;
+  p.media('pause', 25 + 3600, 84);
   p.winFire('pagehide');
-  assert.deepStrictEqual(p.sent.map((m) => m.type), ['ytOpened']);
+  assert.deepStrictEqual(watched(p).map((m) => m.seconds), [10 + 9 + 6]); // 10, 9 (11–20), then 5 s of video (+1)
 });
 
-test('the watch script: YouTube\'s miniplayer keeps the video on while he browses; a word every 20 s while paused; closing it leaves', async () => {
-  const p = page(W);
+test('the watch script: YouTube\'s miniplayer keeps the video on while he browses; closing it ends its session', () => {
+  const p = page(W, { noTimers: true });
   p.run('src/yt_watch.js');
   p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
-  await settle();
   p.video.paused = false;
-  p.second();
+  p.media('playing', 0, 0);
   p.app.mini = true;
   p.goTo('https://www.youtube.com/'); // Home, the video plays on in the corner
-  for (let i = 0; i < 10; i++) p.second();
+  p.at(3);
+  p.fire('yt-navigate-finish');
+  assert.deepStrictEqual(watched(p), [], 'still his video');
   p.video.paused = true;
-  p.second(); // the pause hands over what is owed
-  assert.ok(!p.sent.some((m) => m.type === 'ytLeft'));
-  assert.strictEqual(played(p).reduce((a, b) => a + b, 0), 10, 'its seconds count on');
-  p.sent.length = 0;
-  for (let i = 0; i < 25; i++) p.second();
-  assert.deepStrictEqual(played(p), [0], 'paused: a word 20 s on, the page still shows it');
+  p.media('pause', 12, 12);
   p.app.mini = false; // he closed the miniplayer
-  p.second();
-  assert.deepStrictEqual(p.sent.at(-1), { type: 'ytLeft', video: V });
+  p.video.currentSrc = '';
+  p.media('emptied', 13, 0);
+  assert.deepStrictEqual(watched(p).map((m) => [m.seconds, m.done]), [[12, true]]);
 });
 
 test('the watch script never throws when the extension was reloaded under it', () => {
-  const p = page(W);
+  const p = page(W, { noTimers: true });
   p.ctx.chrome.runtime.sendMessage = () => { throw new Error('Extension context invalidated.'); };
   p.run('src/yt_watch.js');
   p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
   p.video.paused = false;
-  for (let i = 0; i < 7; i++) p.second();
+  p.media('playing', 0, 0);
+  p.document.visibilityState = 'hidden';
+  p.fire('visibilitychange');
   p.winFire('pagehide');
+});
+
+test('watch time starts no timer, interval, per-frame callback or page observer (Sonic: no repeated pings)', () => {
+  // the sources themselves: none of these in the watch-time code
+  for (const f of ['src/yt_watch.js', 'src/watch_log.js']) {
+    assert.doesNotMatch(read(f), /setInterval|setTimeout|requestAnimationFrame|MutationObserver|chrome\.alarms/, f);
+  }
+  // the Netflix / Disney+ content script's watch time: its section of content.js
+  const c = read('src/content.js');
+  const part = c.slice(c.indexOf('// Watch time'), c.indexOf("window.addEventListener('message'", c.indexOf('// Watch time')));
+  assert.ok(part.length > 200);
+  assert.doesNotMatch(part, /setInterval|setTimeout|requestAnimationFrame|MutationObserver/);
+  // and at run time (page(): a timer throws)
+  const p = page(W, { noTimers: true });
+  p.run('src/yt_watch.js');
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  for (const n of ['play', 'playing', 'pause', 'seeking', 'seeked', 'waiting', 'volumechange', 'emptied', 'ended']) p.media(n, 1, 1);
 });
 
 // ---- the calls ----
@@ -534,8 +568,9 @@ test('the watch report: taken, busy (503), an older Surasura (404), not running'
   const D = require('../src/delivery.js');
   const body = { schema: 1, video: V, seconds: 45, ended: false };
   for (const [answer, want] of [
-    [() => [200, { ok: true, removed: true, why: null }], { status: 'ok', removed: true, why: null }],
-    [() => [200, { ok: true, removed: false, why: 'watched long enough' }], { status: 'ok', removed: false, why: 'watched long enough' }],
+    [() => [200, { ok: true, removed: true, why: null }], { status: 'ok', removed: true, put_back: false, why: null }],
+    [() => [200, { ok: true, removed: false, why: 'watched long enough' }], { status: 'ok', removed: false, put_back: false, why: 'watched long enough' }],
+    [() => [200, { ok: true, removed: false, put_back: true, why: null }], { status: 'ok', removed: false, put_back: true, why: null }],
     [() => [503, { ok: false, why: 'its transcript is still coming' }], { status: 'busy' }],
     [() => [404, { ok: false }], { status: 'rejected', why: 'HTTP 404' }],
     [() => [400, { ok: false, why: 'seconds must be the seconds watched' }], { status: 'rejected', why: 'seconds must be the seconds watched' }],
@@ -580,6 +615,7 @@ function event(on, name) {
   return { addListener: (f, ...rest) => { if (rest.length) throw new TypeError('This event does not support filters'); fs_.push(f); },
     removeListener: (f) => { const i = fs_.indexOf(f); if (i >= 0) fs_.splice(i, 1); } };
 }
+const body0 = (opts) => JSON.parse(opts.body);
 function background({ local = { token: 'T', youtubeAdd: true }, tabs = [{ id: 7, url: W }], stats = { ok: true, in_library: false, language: 'ja' },
   add = () => [200, { ok: true, queued: 1 }], watched = () => [200, { ok: true, removed: true, why: null }], contract = 5 } = {}) {
   const on = {}, asked = [];
@@ -602,7 +638,8 @@ function background({ local = { token: 'T', youtubeAdd: true }, tabs = [{ id: 7,
     const p = url.slice('http://127.0.0.1:27631'.length);
     if (p === '/v1/hello') return { ok: true, status: 200, json: async () => ({ app: 'surasura', contract }) };
     asked.push({ p, body: opts && opts.body ? JSON.parse(opts.body) : undefined });
-    const [status, body] = p.startsWith('/v1/stats/') ? [200, stats] : p === '/v1/youtube' ? add() : p === '/v1/youtube/watched' ? watched() : [404, {}];
+    const [status, body] = p.startsWith('/v1/stats/') ? [200, stats] : p === '/v1/youtube' ? add() : p === '/v1/youtube/watched' ? watched()
+      : p === '/v1/watch-log' ? [200, { ok: true, kept: body0(opts).sessions.length }] : [404, {}];
     return { ok: status === 200, status, json: async () => body };
   };
   const ctx = { chrome, console: { log() {} }, TextEncoder, URL, encodeURIComponent, JSON, Promise, Date: FakeDate, Object, Array, Set, Map, String, Number, Error, Math,
@@ -644,19 +681,42 @@ test('background: an older Surasura (contract 4) gets no automatic add', async (
   assert.deepStrictEqual(bg.asked, []);
 });
 
-test('background: the tab closed -> one report with the seconds he played, a moment later', async () => {
+const said = (o) => Object.assign({ type: 'watched', site: 'youtube', video: V, language: 'ja', start: 1765800000000, seconds: 0, ended: false, done: false }, o);
+
+test('background: the tab closed -> one report with the seconds he played, a moment later; the watch-time log in the same moment', async () => {
   const bg = background();
   await bg.send({ type: 'ytOpened', video: V, audio: 'ja' }, bg.fromTab(7, W));
-  await bg.send({ type: 'ytPlayed', video: V, seconds: 5, ended: false }, bg.fromTab(7, W));
-  await bg.send({ type: 'ytPlayed', video: V, seconds: 2.5, ended: false }, bg.fromTab(7, W));
+  await bg.send(said({ seconds: 5 }), bg.fromTab(7, W)); // the tab hid
   await bg.later();
-  assert.ok(!bg.asked.some((a) => a.p === '/v1/youtube/watched'), 'still open in a tab');
-  await bg.send({ type: 'ytLeft', video: V }, bg.fromTab(7, W)); // the page's pagehide
+  assert.ok(!bg.asked.some((a) => a.p === '/v1/youtube/watched' || a.p === '/v1/watch-log'), 'still open in a tab');
+  await bg.send(said({ seconds: 25.5, done: true }), bg.fromTab(7, W)); // the page's pagehide
   bg.tabs.length = 0;
   bg.on.tabRemoved(7);
   await bg.later();
-  assert.deepStrictEqual(bg.asked.filter((a) => a.p === '/v1/youtube/watched').map((a) => a.body), [{ schema: 1, video: V, seconds: 7.5, ended: false }]);
+  assert.deepStrictEqual(bg.asked.filter((a) => a.p === '/v1/youtube/watched').map((a) => a.body), [{ schema: 1, video: V, seconds: 30.5, ended: false }]);
+  assert.deepStrictEqual(bg.asked.filter((a) => a.p === '/v1/watch-log').map((a) => a.body),
+    [{ schema: 1, sessions: [{ site: 'youtube', video: V, language: 'ja', start: 1765800000000, seconds: 30.5 }] }]);
   assert.deepStrictEqual(bg.chrome.storage.local.o.ytAuto, {});
+  assert.deepStrictEqual(bg.chrome.storage.local.o.watchLog.done, []);
+});
+
+test('background: watch time from Netflix and Disney+ pages, never from a tab a run uses, a frame, or another site', async () => {
+  const NF = 'https://www.netflix.com/watch/81234567';
+  const bg = background({ local: { token: 'T' }, tabs: [{ id: 7, url: NF }, { id: 9, url: NF }] });
+  await bg.chrome.storage.session.set({ lent: { tabId: 9 } }); // Record now in tab 9: the walk plays lines, not him
+  const nf = { site: 'netflix', video: '81234567', start: 1765800000000, seconds: 1500, done: true };
+  assert.deepStrictEqual(await bg.send(said(nf), bg.fromTab(9, NF)), { ok: false });
+  assert.deepStrictEqual(await bg.send(said(nf), Object.assign(bg.fromTab(7, NF), { frameId: 2 })), { ok: false });
+  assert.deepStrictEqual(await bg.send(said(nf), bg.fromTab(7, 'https://www.disneyplus.com/play/x')), { ok: false });
+  assert.deepStrictEqual(await bg.send(said(nf), bg.fromTab(7, NF)), { ok: true });
+  await bg.later();
+  assert.deepStrictEqual(bg.asked.filter((a) => a.p === '/v1/watch-log').map((a) => a.body.sessions.map((x) => x.seconds)), [[1500]]);
+  assert.ok(!bg.asked.some((a) => a.p === '/v1/youtube/watched'));
+});
+
+test('background: watch time adds no wake-up of its own: the only alarms are the ones Ukai already had', () => {
+  const made = [...read('src/background.js').matchAll(/chrome\.alarms\.create\(\s*'([^']+)'/g)].map((m) => m[1]);
+  assert.deepStrictEqual([...new Set(made)].sort(), ['flush', 'pair']);
 });
 
 test('background: Surasura busy at the leave -> the minute\'s look sends it', async () => {
@@ -664,7 +724,7 @@ test('background: Surasura busy at the leave -> the minute\'s look sends it', as
   const bg = background({ watched: () => (busy ? [503, { ok: false }] : [200, { ok: true, removed: false, why: 'watched long enough' }]) });
   await bg.send({ type: 'ytOpened', video: V, audio: 'ja' }, bg.fromTab(7, W));
   bg.tabs.length = 0;
-  await bg.send({ type: 'ytLeft', video: V }, bg.fromTab(7, W));
+  await bg.send(said({ done: true }), bg.fromTab(7, W));
   await bg.later();
   assert.ok(bg.chrome.storage.local.o.ytAuto[V], 'kept');
   bg.on.updated(9, { url: 'https://www.youtube.com/results?search_query=料理' }); // his browsing: never a retry each move

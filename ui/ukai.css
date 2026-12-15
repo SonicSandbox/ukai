@@ -52,7 +52,7 @@ img, audio { max-width: 100%; }
 
 #main #msg { margin-top: 8px; padding: 7px 10px; border-radius: 9px; white-space: pre-wrap; background: var(--accent-wash);
   border: 1px solid var(--line-hi); }
-.ok { color: var(--ok); } #main #msg.ok, p.ok { background: #10241a; border: 1px solid #1d3a2a; padding: 7px 10px; border-radius: 9px; }
+.ok { color: var(--ok); } .removed { color: var(--ink-dim); } #main #msg.ok, p.ok { background: #10241a; border: 1px solid #1d3a2a; padding: 7px 10px; border-radius: 9px; }
 .bad { color: var(--bad-type); } #main #msg.bad, p.bad { background: #3a0f1a; border: 1px solid var(--bad); padding: 7px 10px;
   border-radius: 9px; }
 .muted { color: var(--ink-dim); }

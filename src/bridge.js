@@ -22,6 +22,7 @@
     },
     pause: () => (site.pause ? site.pause() : video() && video().pause()),
     meta: () => (site.meta ? site.meta() : null),
+    audio: () => (site.audio ? site.audio() : null), // the audio track's language, as the player names it (watch time)
     mute: (a) => { const v = video(); if (v) v.muted = !!a.on; },
     hideUi: () => {
       if (undoIsolate) return;
@@ -42,7 +43,7 @@
     if (ev.source !== window || !d || d.source !== 'surasura-cmd') return;
     let result, error;
     try { result = await ops[d.op](d.args || {}); } catch (e) { error = String((e && e.message) || e); }
-    if (d.op !== 'state') DEBUG && console.log('[surasura] page command', d.op, JSON.stringify(d.args || {}), error ? 'FAILED: ' + error : 'ok');
+    if (d.op !== 'state' && d.op !== 'audio') DEBUG && console.log('[surasura] page command', d.op, JSON.stringify(d.args || {}), error ? 'FAILED: ' + error : 'ok');
     window.postMessage({ source: 'surasura-reply', id: d.id, result: result === undefined ? null : result, error }, '*');
   });
 })();

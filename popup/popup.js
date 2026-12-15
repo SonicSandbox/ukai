@@ -44,7 +44,7 @@ async function showStats(sendFn) {
   const s = r.stats;
   const p = document.createElement('p');
   p.className = 'line';
-  if (!s.in_library) {
+  if (!s.in_library && !s.removed) {
     p.classList.add('muted');
     const words = document.createElement('span');
     words.append('Not in Surasura');
@@ -56,13 +56,15 @@ async function showStats(sendFn) {
     p.append(words);
   } else {
     const P = self.UkaiStats.parts(s);
-    const ok = Object.assign(document.createElement('span'), { className: 'ok', textContent: '✓' });
-    ok.dataset.hint = 'In Surasura';
+    // in his Removed: its figures still (a real watch brings it back, Surasura's rule), said first (PROVISIONAL words)
+    const ok = P.removed ? Object.assign(document.createElement('span'), { className: 'removed', textContent: 'Removed' })
+      : Object.assign(document.createElement('span'), { className: 'ok', textContent: '✓' });
+    ok.dataset.hint = P.removed ? 'In Surasura\'s Removed' : 'In Surasura';
     const words = document.createElement('span'); // (one item of the line's flex row: its spaces kept)
-    if (P.bare) words.append(ok, ' In Surasura' + (P.cards ? ' · ' + P.cards : ''));
+    if (P.bare) words.append(ok, (P.removed ? '' : ' In Surasura') + (P.cards ? ' · ' + P.cards : ''));
     else {
       const pct = Object.assign(document.createElement('b'), { className: 'band-' + P.band, textContent: P.pct });
-      words.append(ok, ' ', pct, ` ${P.known} · ${P.rest}`);
+      words.append(ok, P.removed ? ' · ' : ' ', pct, ` ${P.known} · ${P.rest}`);
     }
     p.append(words, Q.mark(P.hint));
   }

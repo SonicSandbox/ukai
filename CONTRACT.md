@@ -153,19 +153,36 @@ v3's call, one more field: `{"schema": 1, "urls": ["https://www.youtube.com/watc
 one video's watch link (no `list`), else `400`. The same switch and risk tick as v3 (`409` past them), the same
 downloader run (no video is downloaded). Surasura marks what it adds as Ukai's own.
 → `200 {"ok": true, "queued": 1}` · `200 {"ok": true, "queued": 0, "removed": true}` — the video is in Surasura's
-Removed (his Remove, or the short watch below): nothing runs; Put back is his way back · `409` (also while Surasura's
-own say is Off, or its open library isn't Japanese) · `400` · `401` · `503`.
-Ukai asks once per video: a `409` or `removed` is not asked again for a day; `503` / not answering: the next open asks.
+Removed (his Remove, or the short watch below): nothing runs, and Ukai follows it as one it added: its watch report
+below can bring it back · `409` (also while Surasura's own say is Off, or its open library isn't Japanese) · `400` ·
+`401` · `503`.
+Ukai asks once per video: a `409` or an `in` (queued 0) is not asked again for a day; `removed` is asked at each open
+(each open is followed); `503` / not answering: the next open asks.
 
 ## POST /v1/youtube/watched
-`{"schema": 1, "video": "<11>", "seconds": <seconds he watched: playing, no ad>, "ended": true|false}` — once, when no
-tab shows a video Ukai added by itself any more. `ended`: he watched it to its end.
-→ `200 {"ok": true, "removed": true|false, "why": null | "<the reason it stays>"}`. Surasura's rule (its own setting,
+`{"schema": 1, "video": "<11>", "seconds": <seconds he watched: playing, no ad, heard>, "ended": true|false}` — once,
+when no tab shows a video Ukai follows (added by itself, or in Removed) any more: its page said he left it, or its tab
+closed or went to another site. `ended`: he watched it to its end.
+→ `200 {"ok": true, "removed": true|false, "why": null | "<the reason it stays>"}`, plus `"put_back": true` when a video
+in Removed came back: watched at least the same minutes (2 while the rule is off), or to its end, → Surasura's own Put
+back (undoable); a shorter watch leaves it in Removed, and nothing is ever removed again by an open. Surasura's rule (its own setting,
 2 minutes by default, 0 = never): watched less than that, not to the end, and nothing of his on it since it came in
 (moved, ordered, pinned, marked, mined, linked to cards; a video he added himself is never touched) → to Removed
 (undoable). `ended` is Surasura's *watched to the end*.
 → `503` busy: no library open, or the video's transcript is still coming — Ukai sends it again at its next minute's
 look, for a day at most · `400` a body it can't take · `401` · `404` (an older Surasura): Ukai lets the report go.
+
+## POST /v1/watch-log
+Watch time, for a later immersion time in Surasura (nothing shown yet). `{"schema": 1, "sessions": [{"site":
+"youtube"|"netflix"|"disneyplus", "video": "<id as GET /v1/stats takes it>", "language": "ja", "start": <ms since 1970,
+the session's start>, "seconds": <watched: playing, no ad, heard>}]}` — 1 to 100 sessions, each of a video in the
+library's language (Japanese now: YouTube's audio by v5's rule, Netflix / Disney+ by a Japanese subtitle the page
+loaded or Japanese audio as Netflix's player says), whether or not it is in the library and whatever *Add YouTube videos
+I open* says; only while paired; a session under 10 s is not sent. Measured from the video element's own events (no
+timer); a session is sent once he leaves it, with anything else waiting, in one report.
+→ `200 {"ok": true, "kept": <n>}` (a session of a language with no library there is let go) · `400` a body it can't take
+· `401` · `503` busy: Ukai sends them again, waiting 1, 2, 4 … up to 60 minutes between tries, a week at most. Surasura
+keeps one row per session (site, video and start: a report sent twice counts once), locally only, never in Send report.
 
 ## Surasura's say
 `hello`'s optional `auto_record` (Record by itself) and `youtube_add` (Add YouTube videos I open), each `true` on,
