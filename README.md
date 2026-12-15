@@ -138,8 +138,16 @@ Not yet tried against a live account.
 
 On a watch page the popup offers **Send this video to Surasura**, and on a playlist (or a watch page inside one) **Send
 the whole playlist**. Only the link goes to `POST /v1/youtube`; nothing is recorded or downloaded here. If Surasura
-answers 409, its words are shown. The `youtube.com` host permission is used only to read the tab's address for that
-popup.
+answers 409, its words are shown.
+
+**Add YouTube videos I open** *(an option in Ukai's settings ⚙, off by default; Surasura's Settings can turn it on or
+off for Ukai, as Record by itself)*: a video you open whose audio YouTube's own page data says is Japanese (its
+auto-captions, or its default audio track; Japanese subtitles alone don't count) goes to Surasura by itself, as if you
+pressed Send, only while Surasura's library is Japanese and the video isn't in it yet. When you leave it, Ukai tells
+Surasura once how long you watched it (playing, ads not counted) and whether to its end: Surasura takes a video you left
+within 2 minutes out again (its own rule, to Removed, undoable), and a video you removed there is never added again by
+itself. The `youtube.com` permission is used for the popup's address and, on watch pages, this option's page data
+and watch time; nothing is put on YouTube's page.
 
 <details>
 <summary>Season, episode and cover: where they come from</summary>
@@ -170,7 +178,7 @@ says whether each picture is black and whether the audio was silent. Nothing is 
 - Never downloads, saves or decrypts the stream. Nothing to do with DRM. Audio/picture are recorded only in the mining
   batch above (the tab you press Record now in, one short clip per line) and the developers' probe.
 - Sends only to your Surasura on `http://127.0.0.1`, port 27631 (or 27632–27635 when another program holds 27631).
-  Permissions: Netflix and Disney+ pages, YouTube pages (the tab's address only), those five loopback ports, storage, alarms, `activeTab` and `tabCapture` (probe and mining) and `offscreen` (keeps
+  Permissions: Netflix and Disney+ pages, YouTube pages (the address, and on watch pages the player's own data and watch time for *Add YouTube videos I open*), those five loopback ports, storage, alarms, `activeTab` and `tabCapture` (probe and mining) and `offscreen` (keeps
   the recorder alive when the popup closes).
 
 ## ⚠️ Known limits
