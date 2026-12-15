@@ -34,10 +34,19 @@ el('autoRecord').onchange = async () => {
   await chrome.storage.local.set({ autoRecord: el('autoRecord').checked });
   await chrome.storage.local.remove('autoBackoff');
 };
+// The % on Ukai's icon (the episode line's, src/stats.js): on unless turned off here.
+const BADGE = 'On a Netflix, Disney+ or YouTube video in Surasura: its % known, in Surasura\'s colours.';
+async function showBadge() {
+  el('badge').checked = self.UkaiStats.badgeOn(await chrome.storage.local.get('badge'));
+  el('badgeLabel').replaceChildren(document.createTextNode('% known on Ukai\'s icon'), Q.mark(BADGE));
+}
+el('badge').onchange = () => chrome.storage.local.set({ badge: el('badge').checked });
 chrome.storage.onChanged.addListener((ch) => {
+  if ('badge' in ch) showBadge();
   if ('token' in ch) show(); // paired, or a 401 removed it
   if ('autoRecord' in ch || 'surasuraAuto' in ch) showAuto();
 });
 show();
+showBadge();
 showAuto();
 self.SurasuraDelivery.hello(fetch).catch(() => null); // Surasura's say, fresh (the change above redraws the box)

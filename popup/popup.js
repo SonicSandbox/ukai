@@ -31,6 +31,38 @@ function say(text, cls, hint) {
   m.replaceChildren(Q.line(text, hint));
 }
 
+// The episode line (CONTRACT.md v4): Surasura's own figures for this tab's video, one line, its words behind the ?;
+// "Not in Surasura · Send" when it isn't there (Send: this page's own send). Nothing while Surasura doesn't answer,
+// isn't connected, or is too old for it. Asked through the background: the same figures as the icon's mark.
+let statsSend = null;
+async function showStats(sendFn) {
+  if (sendFn !== undefined) statsSend = sendFn;
+  const box = $('stats');
+  let r = null;
+  try { r = await toBackground({ type: 'stats', tabId: tab.id, url: tab.url, fresh: true }, 8000); } catch (e) { /* nothing shown */ }
+  if (!r || r.status !== 'ok') { box.hidden = true; return; }
+  const s = r.stats;
+  const p = document.createElement('p');
+  p.className = 'line';
+  if (!s.in_library) {
+    p.classList.add('muted');
+    p.append('Not in Surasura');
+    if (statsSend) {
+      const a = Object.assign(document.createElement('a'), { href: '#', textContent: 'Send' });
+      a.onclick = (e) => { e.preventDefault(); statsSend(); };
+      p.append(' · ', a);
+    }
+  } else {
+    const P = self.UkaiStats.parts(s);
+    const ok = Object.assign(document.createElement('span'), { className: 'ok', textContent: '✓' });
+    ok.dataset.hint = 'In Surasura';
+    const pct = Object.assign(document.createElement('b'), { className: 'band-' + P.band, textContent: P.pct });
+    p.append(ok, ' ', pct, ` ${P.known} · ${P.rest}`, Q.mark(P.hint));
+  }
+  box.replaceChildren(p);
+  box.hidden = false;
+}
+
 async function init() {
   $('opts').onclick = () => chrome.runtime.openOptionsPage();
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -48,6 +80,7 @@ async function init() {
     setTimeout(queueLoop, 2000);
   })();
   if (await initYoutube()) return;
+  showStats(null); // (not awaited: the form never waits on Surasura's figures)
   try {
     st = await chrome.tabs.sendMessage(tab.id, { type: 'getState' });
   } catch (e) {
@@ -72,6 +105,7 @@ async function init() {
       'Turned them on before installing Ukai? Reload the page.');
   }
   $('found').hidden = false;
+  showStats(send);
   // his episode: sending it comes first; the mining box (episodes waiting, the last run) goes under the form
   if (!(mining && mining.own)) $('main').after($('mining'));
   for (const t of st.tracks) {
@@ -135,6 +169,7 @@ async function send() {
       // never only behind a ?: this subtitle is lost unless sent again
       say('✗ NOT kept: Ukai\'s waiting list is full. Start Surasura, then send again', 'bad');
     } else {
+      if (r.status === 'added' || r.status === 'exists') showStats(); // ✓ now, its figures as Surasura has them
       const [text, cls, hint] = WORDS[r.status];
       say(text, cls, (hint ? hint + '\n' : '') + `${payload.title} · ${payload.language} · ${cues.length} cues · ` +
         (payload.cover ? 'cover sent' : 'no cover: ' + ((cv && cv.why) || 'unknown')));
@@ -204,11 +239,14 @@ async function initYoutube() {
       }[r.status];
       if (r.status === 'badtoken') self.ukaiPair.need();
       say(...words);
+      if (r.status === 'ok') showStats();
       b.disabled = false;
     };
     box.appendChild(b);
+    return b;
   };
-  if (l.video) btn('Send this video to Surasura', [l.video]);
+  const video = l.video ? btn('Send this video to Surasura', [l.video]) : null;
+  showStats(video ? () => video.onclick() : null); // the line's Send: this button's own press
   if (l.playlist) btn('Send the whole playlist', [l.playlist]);
   return true;
 }

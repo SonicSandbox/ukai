@@ -1,0 +1,89 @@
+// The episode line (CONTRACT.md v4, GET /v1/stats/<site>/<id>): Surasura's own figures for the video a tab is on — its
+// % known (in Surasura's colours), its new words, the cards made — for the popup's one line and the % on Ukai's icon.
+// Nothing is counted here: every number is the one Surasura's row shows. Nothing is ever put on the site's page.
+(function (root) {
+  const TTL = 5 * 60 * 1000; // a video's figures are asked again after this long (or at once after a Send)
+  const KEPT = 40; // videos whose figures are kept (chrome.storage.session `stats`), the latest asked
+  // Surasura's *% known* bands (its app/theme.py STATUS; the rows' plain one is the ink)
+  const BAND = { ok: '#7fcf9f', warn: '#e7bf72', plain: '#7d8aa2' };
+  const BAND_INK = { ok: '#04060a', warn: '#04060a', plain: '#04060a' };
+
+  // A tab's address -> {site, id} of the video it plays, or null (a browse page, another site). The same ids Surasura's
+  // library keeps: Netflix's digits and Disney+'s id as Ukai sends them (src/sites/*.js), YouTube's eleven characters.
+  function videoOf(href) {
+    let u;
+    try { u = new URL(href); } catch (e) { return null; }
+    const host = u.hostname.replace(/^(www|m)\./, '');
+    let m;
+    if (/(^|\.)netflix\.com$/.test(host) && (m = u.pathname.match(/^\/(?:[a-z-]+\/)?watch\/(\d+)/i))) return { site: 'netflix', id: m[1] };
+    if (/(^|\.)disneyplus\.com$/.test(host) &&
+      (m = u.pathname.match(/^\/(?:[a-z-]+\/)?(?:play|video)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i))) {
+      return { site: 'disneyplus', id: m[1] };
+    }
+    let id = null;
+    if (host === 'youtu.be') id = u.pathname.slice(1).split('/')[0];
+    else if (host === 'youtube.com' && u.pathname === '/watch') id = u.searchParams.get('v');
+    else if (host === 'youtube.com' && u.pathname.startsWith('/shorts/')) id = u.pathname.split('/')[2];
+    return id && /^[\w-]{11}$/.test(id) ? { site: 'youtube', id } : null;
+  }
+  const keyOf = (v) => v.site + ':' + v.id;
+
+  const list = (words, more) => words.join(' · ') + (more ? ` · +${more} more` : '');
+
+  // The figures -> the line's parts: {pct, band, rest, hint}. `pct` "72%" (or "—" with no figure), `rest` the words after
+  // it, `hint` the ?'s words: the new words (the episode's most used first) and the young ones (cards still learned).
+  function parts(s) {
+    const pct = s.pct == null ? '—' : s.pct + '%';
+    const known = s.score === 'sentences' ? 'sentences known' : 'known';
+    const bits = [`${s.new == null ? '—' : s.new} new`];
+    if (s.cards > 0) bits.push(`🃏 ${s.cards} card${s.cards === 1 ? '' : 's'}`);
+    const lines = [];
+    if (s.new == null) {
+      lines.push(s.fresh === false ? '🆕 New: Generate in Surasura to count them.'
+        : '🆕 New: counted for episodes in your learning order.'); // (New arrivals, Finished)
+    }
+    else lines.push('🆕 New: ' + (s.new_words.length ? list(s.new_words, s.new_more) : 'none'));
+    if (s.young_words && s.young_words.length) lines.push('🌱 Young: ' + list(s.young_words, s.young_more));
+    return { pct, band: BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), hint: lines.join('\n') };
+  }
+
+  // The icon's mark: "72%" in its band's colour; nothing with no figure.
+  function badge(s) {
+    if (!s || !s.in_library || s.pct == null) return { text: '' };
+    const band = BAND[s.band] ? s.band : 'plain';
+    return { text: s.pct + '%', color: BAND[band], ink: BAND_INK[band] };
+  }
+
+  // The figures kept for a video (chrome.storage.session), or null: none, or older than TTL.
+  async function kept(session, v, now) {
+    try {
+      const all = (await session.get('stats')).stats || {};
+      const k = all[keyOf(v)];
+      return k && now - k.at < TTL ? k.s : null;
+    } catch (e) { return null; }
+  }
+  async function keep(session, v, s, now) {
+    try {
+      const all = (await session.get('stats')).stats || {};
+      all[keyOf(v)] = { at: now, s };
+      const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at);
+      for (const k of keys.slice(KEPT)) delete all[k];
+      await session.set({ stats: all });
+    } catch (e) { /* best effort: asked again next time */ }
+  }
+  async function drop(session, v) {
+    try {
+      const all = (await session.get('stats')).stats || {};
+      if (!(keyOf(v) in all)) return;
+      delete all[keyOf(v)];
+      await session.set({ stats: all });
+    } catch (e) { /* best effort */ }
+  }
+
+  // The badge setting (`badge` in chrome.storage.local): on unless turned off.
+  const badgeOn = (local) => local.badge !== false;
+
+  const api = { TTL, KEPT, BAND, videoOf, keyOf, parts, badge, kept, keep, drop, badgeOn };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.UkaiStats = api;
+})(typeof self !== 'undefined' ? self : globalThis);

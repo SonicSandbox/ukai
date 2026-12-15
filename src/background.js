@@ -1,7 +1,8 @@
-importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js');
+importScripts('debug.js', 'delivery.js', 'hosts.js', 'auto.js', 'stats.js');
 const D = self.SurasuraDelivery;
 const H = self.SurasuraHosts;
 const A = self.SurasuraAuto;
+const S = self.UkaiStats;
 const deps = {
   fetch: (...a) => fetch(...a),
   storage: {
@@ -326,7 +327,7 @@ async function showNotice(tabId) {
   }
 }
 
-const OWN = new Set(['pair', 'forgetToken', 'muteTab', 'startHere', 'tabAlive', 'captureLive', 'runEnded', 'settled', 'openFailed', 'openOk', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab']);
+const OWN = new Set(['pair', 'forgetToken', 'muteTab', 'startHere', 'tabAlive', 'captureLive', 'runEnded', 'settled', 'openFailed', 'openOk', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab', 'stats']);
 
 // Only a tab Ukai opened itself, or the one he lent with his press for the run on now, may be recorded, un-muted,
 // muted, paged or navigated (never another of his tabs).
@@ -360,6 +361,8 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
       case 'forgetToken': await D.forgetToken(m.token); return { ok: true }; // a 401 in the offscreen document
       case 'send': {
         const r = await D.deliver(m.payload, deps);
+        // in Surasura now (or already): the episode line and the icon ask its figures again
+        if (r.status === 'added' || r.status === 'exists') await S.drop(chrome.storage.session, { site: m.payload.site, id: m.payload.video_id });
         globalThis.UKAI_DEBUG && console.log('[surasura] send ->', r.status, r.queued ? '(queued)' : '', r.why || '');
         return r;
       }
@@ -421,6 +424,11 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         }
         return { ok: true };
       }
+      case 'stats': { // the popup's episode line: the same figures (and the same ask) as the icon's
+        const r = await statsFor(m.url, m.fresh);
+        await badgeTab(m.tabId, m.url);
+        return r;
+      }
       case 'startHere': return startHere(m);
       case 'runEnded': await runEnded(m.tabId); return { ok: true };
       case 'openFailed': return { count: await openFailed(m.job) };
@@ -457,12 +465,60 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
   return true; // async reply
 });
 
+// The episode line and the % on Ukai's icon (CONTRACT.md v4): Surasura's own figures for the video a tab plays
+// (src/stats.js). Asked when a tab moves to a video, at the popup's open and after a Send; kept per video for
+// S.TTL, so the minute's look asks again only once they are older. -> {status, stats?}: 'none' for a tab on no video.
+// Surasura not answering: the icon asks no more for a minute (the popup, `fresh`, always asks).
+let statsQuiet = 0;
+async function statsFor(url, fresh) {
+  const v = url ? S.videoOf(url) : null;
+  if (!v) return { status: 'none' };
+  const { token } = await chrome.storage.local.get('token');
+  if (!token) return { status: 'badtoken' }; // not connected: nothing is asked
+  const now = Date.now();
+  if (!fresh) {
+    const s = await S.kept(chrome.storage.session, v, now);
+    if (s) return { status: 'ok', stats: s };
+  }
+  if (!fresh && now < statsQuiet) return { status: 'offline' };
+  const r = await D.getStats(token, v.site, v.id, deps.fetch);
+  if (r.status === 'ok') await S.keep(chrome.storage.session, v, r.stats, now);
+  statsQuiet = r.status === 'offline' ? now + 60000 : 0;
+  return r;
+}
+
+// The tab's mark: its video's % in its band's colour, while the setting is on (`badge`, on unless turned off). None on
+// a tab with no video, no figure, Surasura not answering; never on Ukai's own window (its ▶) or the tab a run uses.
+async function badgeTab(tabId, url) {
+  if (tabId == null || (await isOwn(tabId))) return;
+  const on = S.badgeOn(await chrome.storage.local.get('badge'));
+  const r = on ? await statsFor(url) : { status: 'off' };
+  if (r.status === 'ok') { // the tab moved on meanwhile: its own move sets its mark
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    const v = t && S.videoOf(t.url || '');
+    if (!v || S.keyOf(v) !== S.keyOf(S.videoOf(url))) return;
+  }
+  const b = S.badge(r.stats);
+  if (b.text) {
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: b.color }).catch(() => {});
+    if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ tabId, color: b.ink }).catch(() => {});
+  }
+  await chrome.action.setBadgeText({ tabId, text: b.text }).catch(() => {});
+}
+
+// every tab on a video (the minute's look; the setting turned on or off)
+async function badgeAll() {
+  const tabs = await chrome.tabs.query({ url: ['*://*.netflix.com/*', '*://*.disneyplus.com/*', '*://*.youtube.com/*'] }).catch(() => []);
+  for (const t of tabs) await badgeTab(t.id, t.url).catch(() => {});
+}
+
 chrome.alarms.create('flush', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === 'pair') pairWait();
   if (a.name === 'flush') {
     flushOnce().then((r) => r.sent && globalThis.UKAI_DEBUG && console.log('[surasura] delivered queued subtitles:', r.sent), () => {});
     autoTick();
+    badgeAll().catch(() => {});
   }
 });
 // a tab of his becoming a player: at once, not at the next minute (the waiting window closes, a run stops); his own
@@ -471,6 +527,7 @@ chrome.alarms.onAlarm.addListener((a) => {
 chrome.tabs.onUpdated.addListener((id, info) => {
   if (info.url && H.isWatchUrl(info.url)) autoTick();
   if (info.url || info.status === 'loading') lentMoved(id, info.url).catch(() => {}); // no url: a site Ukai can't see
+  if (info.url) badgeTab(id, info.url).catch(() => {});
 });
 chrome.tabs.onRemoved.addListener((id) => { leaveLent(id, 'stopped (the tab was closed)').catch(() => {}); });
 // Surasura's Settings turning Record by itself on (hello's `auto_record`, src/delivery.js) starts afresh, as ticking
@@ -479,6 +536,7 @@ chrome.storage.onChanged.addListener((ch, area) => {
   if (area === 'local' && ch.surasuraAuto && ch.surasuraAuto.newValue === true && ch.surasuraAuto.oldValue !== true) {
     chrome.storage.local.remove('autoBackoff').catch(() => {});
   }
+  if (area === 'local' && (ch.badge || ch.token)) badgeAll().catch(() => {}); // the setting, or connected / not
 });
 chrome.windows.onRemoved.addListener((windowId) => autoSerial(async () => {
   const w = await autoEnv.get('auto');

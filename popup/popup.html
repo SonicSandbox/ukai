@@ -4,12 +4,15 @@
 <link rel="stylesheet" href="../ui/ukai.css">
 <style>
   body{width:360px}
+  #stats p{margin:0 0 8px}
+  .band-ok{color:var(--ok)} .band-warn{color:var(--warn)}
   /* probe:start */
   #probeOut img,#probeOut audio{width:100%;margin-top:4px}
   /* probe:end */
 </style>
 <div class="brand"><img src="../icons/icon-32.png" alt=""><i>鵜</i><b>Ukai</b><span>to Surasura</span><button id="opts" class="icon" data-hint="Settings" aria-label="Settings">⚙</button></div>
 <div class="page">
+<div id="stats" hidden></div>
 <div id="pair" hidden></div>
 <div id="yt" hidden></div>
 <div id="mining" hidden></div>
@@ -44,6 +47,7 @@
 <script src="../src/debug.js"></script>
 <script src="../src/delivery.js"></script>
 <script src="../src/youtube.js"></script>
+<script src="../src/stats.js"></script>
 <script src="../src/hosts.js"></script>
 <script src="../src/auto.js"></script>
 <!-- probe:start -->

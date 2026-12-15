@@ -277,6 +277,35 @@
     }
   }
 
+  // The episode line's figures (CONTRACT.md v4) are asked on a tab's move: given up quickly, never a wait anyone sees.
+  const STATS_MS = 5000;
+  // -> {status: 'ok', stats} | {status: 'offline'|'badtoken'|'busy'|'unsupported'} (an older Surasura: no such route)
+  async function getStats(token, site, id, fetchFn, ms = STATS_MS) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const opts = { headers: hdr(token), cache: 'no-store' };
+    if (ctl) opts.signal = ctl.signal;
+    let r;
+    try {
+      r = await bounded(fetchFn(d.url + '/v1/stats/' + encodeURIComponent(site) + '/' + encodeURIComponent(id), opts), ms, 'late');
+    } catch (e) {
+      if (e && e.message === 'late') { if (ctl) ctl.abort(); return { status: 'busy' }; }
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
+    try {
+      if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
+      if (r.status === 404) return { status: 'unsupported' };
+      if (r.status !== 200) return { status: 'busy' };
+      const j = await bounded(r.json(), ms, 'late');
+      return j && j.ok && typeof j.in_library === 'boolean' ? { status: 'ok', stats: j } : { status: 'busy' };
+    } catch (e) {
+      if (e && e.message === 'late') { if (ctl) ctl.abort(); return { status: 'busy' }; }
+      return { status: 'offline' };
+    }
+  }
+
   // Surasura answers 503 while it is busy (e.g. making cards from the clips it just got) and a connection can drop for a
   // moment: try again a few times before calling it "not answering". -> the last Response, or throws the last error.
   // about 3 1/2 minutes in all: making cards from a finished episode can keep Surasura busy for a while
@@ -358,7 +387,7 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, postClip, postDone, postYoutube };
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

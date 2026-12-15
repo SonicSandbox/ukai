@@ -109,3 +109,28 @@ episode of a title it posts (and may send it with each).
 ## A whole season
 No new call: the extension posts each episode with `POST /v1/online-subtitle`, one after another, slowest first
 (`503` → wait and retry). `show.season` and `show.episode` are numbers read from the player's own data.
+
+---
+
+# v4: the episode line (draft)
+
+`hello` answers `"contract": 4`. Ukai's popup shows one line for the video its tab is on, and its icon the %: the
+figures Surasura's own row shows for that episode, never counted in Ukai.
+
+## GET /v1/stats/<site>/<id>
+`<site>`: `netflix`, `disneyplus` or `youtube`; `<id>`: the video's id as Ukai sends it (Netflix's digits, Disney+'s
+id, YouTube's eleven characters). Carries `X-Surasura-Token`, as every paired call. Only the library open in Surasura
+is asked; nothing is generated or read anew for it.
+→ `200 {"ok": true, "in_library": false, "language": "ja"}` — not in the library.
+→ `200 {"ok": true, "in_library": true, "language": "ja", "pct": 72, "band": "warn", "score": "words", "new": 48,
+   "new_words": ["…"], "new_more": 38, "young_words": ["…"], "young_more": 0, "cards": 12, "fresh": true,
+   "why": null}`
+- `pct`: *% known* as the row shows it, rounded (`score` `"sentences"`: *Known sentences*); `null` with no figure.
+- `band`: its colour, `ok` · `warn` · `plain` (Surasura's bands).
+- `new`: *N new*; `null` while the figures aren't current (`fresh` false, `why` says why: no plan, stale) or the
+  episode is out of the learning order (`why` `"not in the learning order"`). `new_words`: at most 10, the episode's
+  most used first; `new_more` the rest.
+- `young_words`: the episode's words on cards still being learned in Anki, at most 10, most used first;
+  `young_more` the rest.
+- `cards`: the cards made from it (the row's ✓ count).
+→ `401` · `404` no such route (a Surasura before v4: Ukai shows no line) · `503` busy or no library open.
