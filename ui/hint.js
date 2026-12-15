@@ -46,7 +46,8 @@
     const el = target(e);
     if (el && !(e.relatedTarget && el.contains(e.relatedTarget))) hide();
   });
-  doc.addEventListener('focusin', (e) => { const el = target(e); if (el && el.matches(':focus-visible')) show(el); });
+  // shown by Tab: Enter / Space then hides it (a keyboard user's first press is never one that does nothing)
+  doc.addEventListener('focusin', (e) => { const el = target(e); if (el && el.matches(':focus-visible')) { show(el); byClick = true; } });
   doc.addEventListener('focusout', (e) => { if (target(e)) hide(); });
   doc.addEventListener('click', (e) => {
     const el = target(e);

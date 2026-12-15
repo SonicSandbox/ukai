@@ -221,7 +221,7 @@ async function initMining(tab, st) {
     for (const x of kept) for (const f of x.failed) why[f.why] = (why[f.why] || 0) + 1;
     const reasons = Object.entries(why).map(([w, n]) => `${n} × ${w}`);
     for (const x of res.filter((y) => y.status === 'stuck')) {
-      reasons.push(`${plural(x.left || 0, 'line')} still wait (${x.why || 'the player would not play'}). Record now tries again; ` +
+      reasons.push(`${plural(x.left || 0, 'line')} still wait: ${x.why || 'the player would not play'}. Record now tries again; ` +
         'clips already sent become cards once the episode is finished.');
     }
     const base = `${plural(done, 'clip')}` + (failed ? ` · ${failed} failed` : '') + (left ? ` · ${left} wait` : '');

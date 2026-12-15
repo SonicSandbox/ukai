@@ -122,7 +122,7 @@ test('a run that left lines waiting says how many, and why, behind its ?', async
   const span = b.box.children[0].children[0];
   // the stuck episode's failed line is among its 408 waiting ones, never counted twice; not a ✓ while lines wait
   assert.strictEqual(words(span), '⚠ 5 clips · 1 failed · 408 wait');
-  assert.match(hintOf(span), /^1 × seek failed\n408 lines still wait \(the player would not play\)\. Record now tries again; clips already sent become cards once the episode is finished\.$/);
+  assert.match(hintOf(span), /^1 × seek failed\n408 lines still wait: the player would not play\. Record now tries again; clips already sent become cards once the episode is finished\.$/);
   assert.ok(!/play did not start/.test(hintOf(span)), 'a stuck job\'s lines are not reported failed');
 });
 
