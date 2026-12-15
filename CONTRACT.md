@@ -153,7 +153,8 @@ v3's call, one more field: `{"schema": 1, "urls": ["https://www.youtube.com/watc
 one video's watch link (no `list`), else `400`. The same switch and risk tick as v3 (`409` past them), the same
 downloader run (no video is downloaded). Surasura marks what it adds as Ukai's own.
 → `200 {"ok": true, "queued": 1}` · `200 {"ok": true, "queued": 0, "removed": true}` — the video is in Surasura's
-Removed (his Remove, or the short watch below): nothing runs; Put back is his way back · `409` · `400` · `401` · `503`.
+Removed (his Remove, or the short watch below): nothing runs; Put back is his way back · `409` (also while Surasura's
+own say is Off, or its open library isn't Japanese) · `400` · `401` · `503`.
 Ukai asks once per video: a `409` or `removed` is not asked again for a day; `503` / not answering: the next open asks.
 
 ## POST /v1/youtube/watched
