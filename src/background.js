@@ -131,6 +131,7 @@ const autoEnv = {
   jobs: (token) => D.getJobs(token, deps.fetch),
   players: async () => H.watchTabs(await chrome.tabs.query({ url: SITE_TABS }), await ownTabIds()),
   busy: async () => {
+    if (takingOver) return true; // Record now / the season walk is opening its window
     const st = await offStatus();
     if (st && st.state === 'running') return true;
     for (const id of await ownTabIds()) { try { await chrome.tabs.get(id); return true; } catch (e) { /* closed */ } }
@@ -142,6 +143,7 @@ const autoEnv = {
   stop: () => chrome.runtime.sendMessage({ to: 'offscreen', type: 'stop' }).catch(() => {}),
   exists: async (windowId) => { try { await chrome.windows.get(windowId); return true; } catch (e) { return false; } },
   result: async () => { const st = await offStatus(); return st && st.state === 'finished' ? st.result : null; },
+  locked: (fn) => autoSerial(fn),
 };
 
 // Ukai's tab goes; the window too unless he put a tab of his own in it
@@ -152,6 +154,7 @@ async function closeOwnTab(tabId, windowId) {
 }
 
 // The look, a window closing and the press change `auto` one at a time (each reads it, waits, then writes it).
+// Nothing under the lock waits on Surasura.
 let autoChain = Promise.resolve();
 function autoSerial(fn) {
   const p = autoChain.then(fn);
@@ -168,7 +171,7 @@ async function autoTick() {
     do {
       autoAgain = false;
       try {
-        const r = await autoSerial(() => A.tick(autoEnv));
+        const r = await A.tick(autoEnv); // takes the lock itself, around what changes `auto`
         if (r !== 'off') globalThis.UKAI_DEBUG && console.log('[surasura] record by itself:', r);
       } catch (e) {
         globalThis.UKAI_DEBUG && console.log('[surasura] record by itself failed:', e);
@@ -179,10 +182,18 @@ async function autoTick() {
   }
 }
 
-// Record now or the season walk takes over from a window still waiting for the press (never two of Ukai's windows)
-async function autoGiveWay() {
-  const w = await autoSerial(() => A.giveWay(autoEnv));
-  if (w) await closeOwnTab(w.tabId, w.windowId);
+// Record now or the season walk takes over from a window still waiting for the press (never two of Ukai's windows).
+// `takingOver` until its own window is open: a look meanwhile reads busy.
+let takingOver = 0;
+async function autoGiveWay(open) {
+  takingOver++;
+  try {
+    const w = await autoSerial(() => A.giveWay(autoEnv));
+    if (w) await closeOwnTab(w.tabId, w.windowId);
+    return await open();
+  } finally {
+    takingOver--;
+  }
 }
 
 // the words on the page of the waiting window, once its content script answers (best effort)
@@ -255,15 +266,13 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         return { ok: true };
       }
       case 'openOwn': // Ukai's own window for a job's episode (never the learner's tab)
-        await autoGiveWay();
-        return openOwnWindow(m.url, true);
+        return autoGiveWay(() => openOwnWindow(m.url, true));
       case 'startSeasonOwn': {
         // ONE message from the popup: opening the window takes the focus and Chrome then closes the popup, so the popup
         // cannot be the one that starts the walk afterwards.
         const st = await chrome.runtime.sendMessage({ to: 'offscreen', type: 'status' }).catch(() => null);
         if (st && st.state === 'running') return { ok: false, why: 'Ukai is already recording or walking a season. Stop that first.' };
-        await autoGiveWay();
-        const w = await openOwnWindow(m.url, false);
+        const w = await autoGiveWay(() => openOwnWindow(m.url, false));
         if (w.error) return { ok: false, why: w.error };
         await ensureOffscreen();
         const r = await chrome.runtime.sendMessage(Object.assign({}, m, { to: 'offscreen', type: 'startSeason', tabId: w.tabId, windowId: w.windowId }));

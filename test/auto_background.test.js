@@ -26,7 +26,8 @@ function store(init) {
 
 // `tabs`: his tabs ({id, url, windowId}); Surasura on 27631 answers hello and lists `jobs`; `slowCreate`: a promise
 // the new window waits for
-function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null } = {}) {
+// `slowJobs`: a promise GET /v1/jobs waits for (Surasura busy making cards)
+function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null, slowJobs = null } = {}) {
   const on = {};
   const did = [];
   const calls = [];
@@ -87,7 +88,8 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
     calls.push(url);
     if (!url.startsWith('http://127.0.0.1:27631/')) return Promise.reject(new Error('refused'));
     const body = url.endsWith('/v1/hello') ? { app: 'surasura', contract: 2 } : { jobs };
-    return Promise.resolve({ ok: true, status: 200, json: async () => body });
+    const answer = { ok: true, status: 200, json: async () => body };
+    return url.endsWith('/v1/jobs') && slowJobs ? slowJobs.then(() => answer) : Promise.resolve(answer);
   };
   const ctx = {
     chrome, console: { log() {} }, TextEncoder, URL, encodeURIComponent, JSON, Promise, Date, Object, Array, Set, Map, String, Number, Error,
@@ -222,4 +224,38 @@ test('the start of the recording takes the notice away (never in a clip)', async
   await settle();
   await bg.send({ type: 'ownReady', tabId: 50, windowId: 90 });
   assert.ok(bg.did.some((d) => d[0] === 'tabs.sendMessage' && d[1] === 50 && d[2].type === 'notice' && d[2].text === null));
+});
+
+test('Surasura slow to list its jobs: Record now does not wait for it, and the look then opens no second window', async () => {
+  let answer;
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true }, slowJobs: new Promise((r) => { answer = r; }) });
+  bg.on.alarm({ name: 'flush' });
+  await settle(); // the look is waiting on GET /v1/jobs
+  assert.ok(bg.calls.some((u) => u.endsWith('/v1/jobs')));
+  const r = await Promise.race([bg.send({ type: 'openOwn', url: JOB.url }), new Promise((res) => setTimeout(() => res('hung'), 500))]);
+  assert.notStrictEqual(r, 'hung', 'Record now waited on Surasura');
+  assert.ok(r.ok);
+  answer();
+  await settle();
+  assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 1, 'a second window of Ukai\'s');
+  assert.strictEqual(bg.chrome.storage.session.o.auto, undefined);
+});
+
+test('Surasura answers while Record now\'s window is still being made: the look reads busy and opens none', async () => {
+  let answer, made;
+  const bg = loadBackground({
+    local: { token: 'T', autoRecord: true },
+    slowJobs: new Promise((r) => { answer = r; }),
+    slowCreate: new Promise((r) => { made = r; }),
+  });
+  bg.on.alarm({ name: 'flush' });
+  await settle(); // the look waits on GET /v1/jobs
+  const pending = bg.send({ type: 'openOwn', url: JOB.url }); // Record now: its window is being made
+  await settle();
+  answer(); // Surasura answers now: no window of Ukai's exists yet
+  await settle();
+  made();
+  assert.ok((await pending).ok);
+  await settle();
+  assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 1, 'a second window of Ukai\'s');
 });

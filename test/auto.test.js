@@ -13,7 +13,7 @@ const job = (n, lines = 3) => ({
 // a fake browser + Surasura: `opts.players` his player tabs (a function of the look number, or a list), `opts.jobs`
 function world(opts = {}) {
   const w = {
-    clock: 1000000, looks: 0, did: [],
+    clock: 1000000, looks: 0, did: [], held: 0,
     store: Object.assign({ autoRecord: true }, opts.store || {}),
     windows: new Set(),
   };
@@ -28,7 +28,7 @@ function world(opts = {}) {
     set: async (k, v) => { w.store[k] = v; },
     remove: async (k) => { delete w.store[k]; },
     token: async () => ('token' in opts ? opts.token : 'T'),
-    jobs: async (token) => { w.did.push(['jobs', token]); return opts.jobsAnswer || { status: 'ok', jobs: opts.jobs || [job(2), job(3)] }; },
+    jobs: async (token) => { w.did.push(['jobs', token]); assert.strictEqual(w.held, 0, 'Surasura asked under the lock'); return opts.jobsAnswer || { status: 'ok', jobs: opts.jobs || [job(2), job(3)] }; },
     players: async () => players(),
     busy: async () => (typeof opts.busy === 'function' ? opts.busy(w) : !!opts.busy),
     open: async (url) => {
@@ -42,6 +42,7 @@ function world(opts = {}) {
     stop: async () => { w.did.push(['stop']); },
     exists: async (id) => w.windows.has(id),
     result: async () => opts.result || null,
+    locked: async (fn) => { w.held++; try { return await fn(); } finally { w.held--; } },
   };
   return w;
 }

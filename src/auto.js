@@ -13,9 +13,10 @@
 //   open(url) -> {tabId, windowId} | {error}, notice(tabId, jobs), stop(), exists(windowId) -> bool,
 //   close(tabId, windowId)   // Ukai's tab (the whole window when nothing else is in it)
 //   result() -> the last finished run's result, or null
+//   locked(fn) -> fn's result, run while nothing else changes 'auto' (src/background.js: windowGone, giveWay and
+//                 pressed run under the same lock). Surasura is asked outside it: a slow answer holds nothing up.
 // }
 // 'auto' = {tabId, windowId, job, opened, started, forPlayer?}: the window Ukai opened by itself (session storage).
-// src/background.js runs tick, windowGone and the press's `started` one at a time.
 (function (root) {
   const MIN = 60 * 1000;
   const IGNORED_AFTER = 10 * MIN; // a window nobody pressed is closed after this long
@@ -35,6 +36,15 @@
   // 'off' | 'later' | 'busy' | 'player' | 'none' | 'opened' | 'refused' | 'waiting' | 'running' | 'closed-for-player' |
   // 'stopped-for-player' | 'closed-ignored' | 'gone'
   async function tick(env) {
+    const first = await env.locked(() => look(env));
+    if (first !== 'ask') return first;
+    const j = await env.jobs(await env.token());
+    if (j.status !== 'ok' || !j.jobs.length) return 'none';
+    return env.locked(() => openFor(env, j.jobs));
+  }
+
+  // the window there is, or whether Surasura is worth asking -> a result, or 'ask'
+  async function look(env) {
     const w = await env.get('auto');
     if (w && !(await env.exists(w.windowId))) { await windowGone(env, w.windowId, await env.result()); return 'gone'; } // a close not heard
     if (w) {
@@ -65,16 +75,20 @@
     if (!token) return 'off'; // not paired: nothing to ask Surasura
     if (await env.busy()) return 'busy';
     if ((await env.players()).length) return 'player';
-    const j = await env.jobs(token);
-    if (j.status !== 'ok' || !j.jobs.length) return 'none';
+    return 'ask';
+  }
+
+  // Surasura answered: open on the first job, unless things changed meanwhile
+  async function openFor(env, jobs) {
+    if (await env.get('auto')) return 'waiting'; // another look opened one meanwhile
     // both checks again: asking Surasura took a moment, and he may have pressed play or Record now meanwhile
     if (await env.busy()) return 'busy';
     if ((await env.players()).length) return 'player';
-    const job = j.jobs[0];
+    const job = jobs[0];
     const o = await env.open(job.url);
     if (!o || o.error) { await miss(env); return 'refused'; } // not one of Ukai's sites: never opened, not asked each minute
     await env.set('auto', { tabId: o.tabId, windowId: o.windowId, job: job.job, opened: env.now(), started: false });
-    await env.notice(o.tabId, j.jobs);
+    await env.notice(o.tabId, jobs);
     return 'opened';
   }
 
