@@ -171,7 +171,11 @@
     if (m && m.type === 'getState') reply(state());
     else if (m && m.type === 'notice') { notice(m.text); reply({ ok: true }); }
     else if (m && m.type === 'getCues') reply({ cues: cuesOf(m.key) });
-    else if (m && m.type === 'player') { callPage(m.op, m.args).then(reply); return true; }
+    else if (m && m.type === 'player') {
+      if (m.op === 'hideUi') notice(null); // the notice is outside the page's body: never in a clip
+      callPage(m.op, m.args).then(reply);
+      return true;
+    }
     else if (m && m.type === 'getMeta') { callPage('meta').then((r) => { if (r.error) log('meta not available:', r.error); reply({ meta: r.result || null, error: r.error || null }); }); return true; }
     else if (m && m.type === 'getCover') { getCover().then(reply); return true; }
     return false;

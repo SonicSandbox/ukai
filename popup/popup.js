@@ -134,17 +134,23 @@ async function startSeason(m) {
   // Netflix plays one video at a time: the walk runs in a window of Ukai's own AFTER the player here is left. On this
   // press Ukai presses the player's own back arrow in this tab (no reload), then shows Start here.
   await chrome.storage.session.set({ season: { show: m.show, language: lang, episodes: m.episodes } });
-  $('seasonBtn').disabled = true;
-  say('Season walk planned (' + m.episodes.length + ' episodes, ' + (lang || '?') + '). Leaving this video (the player\'s own back arrow)…');
+  const planned = 'Season walk planned (' + m.episodes.length + ' episodes, ' + (lang || '?') + '). ';
   const L = self.SurasuraLeave;
-  const lv = await L.leavePlayers(self.SurasuraHosts.watchTabs([tab], []), L.chromeEnv(chrome, self.SurasuraHosts));
-  $('seasonBtn').disabled = false;
+  const own = Object.keys((await chrome.storage.session.get('own').catch(() => ({}))).own || {}).map(Number);
+  const mine = self.SurasuraHosts.watchTabs([tab], own); // never Ukai's own window: only his tab is left
+  let lv = { ok: false, why: '' };
+  if (mine.length) {
+    $('seasonBtn').disabled = true;
+    say(planned + 'Leaving this video (the player\'s own back arrow)…');
+    lv = await L.leavePlayers(mine, L.chromeEnv(chrome, self.SurasuraHosts));
+    $('seasonBtn').disabled = false;
+  }
   if (!lv.ok) {
-    say('Season walk planned (' + m.episodes.length + ' episodes, ' + (lang || '?') + '). Ukai could not leave this video for you (' + lv.why + '): go back to the browse page, open Ukai again and press "Start the season walk". Ukai uses a window of its own and never this tab.');
+    say(planned + (lv.why ? 'Ukai could not leave this video for you (' + lv.why + '): go' : 'Now go') + ' back to the browse page, open Ukai again and press "Start the season walk". Ukai uses a window of its own and never this tab.');
     return;
   }
   $('found').hidden = true;
-  say('Season walk planned (' + m.episodes.length + ' episodes, ' + (lang || '?') + '), and Ukai left the video for you. Press "Start the season walk" above. Ukai uses a window of its own and never this tab.', 'ok');
+  say(planned + 'Ukai left the video for you. Press "Start the season walk" above. Ukai uses a window of its own and never this tab.', 'ok');
   await initSeasonPending(tab);
 }
 

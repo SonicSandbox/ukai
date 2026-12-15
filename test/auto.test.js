@@ -30,7 +30,7 @@ function world(opts = {}) {
     token: async () => ('token' in opts ? opts.token : 'T'),
     jobs: async (token) => { w.did.push(['jobs', token]); return opts.jobsAnswer || { status: 'ok', jobs: opts.jobs || [job(2), job(3)] }; },
     players: async () => players(),
-    busy: async () => !!opts.busy,
+    busy: async () => (typeof opts.busy === 'function' ? opts.busy(w) : !!opts.busy),
     open: async (url) => {
       w.did.push(['open', url]);
       if (opts.refuse) return { error: 'not an allowed site address' };
@@ -38,9 +38,10 @@ function world(opts = {}) {
       return { tabId: 50, windowId: 90 };
     },
     notice: async (tabId, jobs) => { w.did.push(['notice', tabId, jobs.map((x) => x.job)]); },
-    close: async (id) => { w.did.push(['close', id]); w.windows.delete(id); },
+    close: async (tabId, id) => { w.did.push(['close', tabId, id]); w.windows.delete(id); },
     stop: async () => { w.did.push(['stop']); },
     exists: async (id) => w.windows.has(id),
+    result: async () => opts.result || null,
   };
   return w;
 }
@@ -95,11 +96,42 @@ test('Surasura closed, or nothing waits: nothing', async () => {
   }
 });
 
-test('an address that is not one of Ukai\'s sites: refused, nothing kept', async () => {
+test('an address that is not one of Ukai\'s sites: refused, nothing kept, and not asked again each minute', async () => {
   const w = world({ refuse: true });
   assert.strictEqual(await A.tick(w.env), 'refused');
   assert.strictEqual(w.store.auto, undefined);
   assert.ok(!kinds(w).includes('notice'));
+  assert.strictEqual(await A.tick(w.env), 'later');
+});
+
+test('he presses Record now while Surasura is asked: no second window of Ukai\'s (two players on one account)', async () => {
+  const w = world({ busy: (x) => x.did.some((d) => d[0] === 'jobs') });
+  assert.strictEqual(await A.tick(w.env), 'busy');
+  assert.ok(!kinds(w).includes('open'));
+});
+
+test('Record now or the season walk takes over a waiting window: it gives way, without a miss; a started run does not', async () => {
+  const w = world();
+  await A.tick(w.env);
+  assert.deepStrictEqual(await A.giveWay(w.env), { tabId: 50, windowId: 90 });
+  assert.strictEqual(w.store.auto, undefined);
+  assert.strictEqual(w.store.autoBackoff, undefined);
+  assert.strictEqual(await A.giveWay(w.env), null);
+  await A.tick(w.env);
+  w.store.auto.started = true;
+  assert.strictEqual(await A.giveWay(w.env), null);
+  assert.ok(w.store.auto);
+});
+
+test('the press marks the run started, only in the window Ukai opened, and never brings back a window already gone', async () => {
+  const w = world();
+  assert.strictEqual(await A.pressed(w.env, 50), false); // nothing open
+  assert.strictEqual(w.store.auto, undefined);
+  await A.tick(w.env);
+  assert.strictEqual(await A.pressed(w.env, 51), false); // Record now's window, not this one
+  assert.strictEqual(w.store.auto.started, false);
+  assert.strictEqual(await A.pressed(w.env, 50), true);
+  assert.strictEqual(w.store.auto.started, true);
 });
 
 test('backed off: nothing until the time has come, then it opens', async () => {
@@ -116,8 +148,11 @@ test('the window waits for the press and his player appears: Ukai closes its win
   await A.tick(w.env);
   watching = true;
   assert.strictEqual(await A.tick(w.env), 'closed-for-player');
-  assert.deepStrictEqual(w.did.slice(-1), [['close', 90]]);
+  assert.deepStrictEqual(w.did.slice(-1), [['close', 50, 90]]);
   assert.ok(!kinds(w).includes('stop'));
+  // not a miss: he did not turn it down (and no window comes while he watches anyway)
+  assert.strictEqual(w.store.auto, undefined);
+  assert.strictEqual(w.store.autoBackoff, undefined);
 });
 
 test('the run is recording and his player appears: the run stops (its lines stay waiting), the window is not torn away', async () => {
@@ -130,6 +165,10 @@ test('the run is recording and his player appears: the run stops (its lines stay
   assert.strictEqual(await A.tick(w.env), 'stopped-for-player');
   assert.deepStrictEqual(w.did.slice(-1), [['stop']]);
   assert.ok(!kinds(w).includes('close'));
+  // the run then ends and its window closes: not a miss either
+  const next = await A.windowGone(w.env, 90, { status: 'stopped' });
+  assert.strictEqual(next.misses || 0, 0);
+  assert.strictEqual(w.store.autoBackoff, undefined);
 });
 
 test('nobody presses for 10 minutes: the window is closed', async () => {
@@ -139,7 +178,18 @@ test('nobody presses for 10 minutes: the window is closed', async () => {
   assert.strictEqual(await A.tick(w.env), 'waiting');
   w.clock += 1;
   assert.strictEqual(await A.tick(w.env), 'closed-ignored');
-  assert.deepStrictEqual(w.did.slice(-1), [['close', 90]]);
+  assert.deepStrictEqual(w.did.slice(-1), [['close', 50, 90]]);
+  assert.strictEqual(w.store.auto, undefined);
+  assert.strictEqual(w.store.autoBackoff.misses, 1); // ignored: a miss
+});
+
+test('the run finished and closed its window while nobody heard it: the next look reads the run\'s result (no miss)', async () => {
+  const w = world({ result: { status: 'done' } });
+  await A.tick(w.env);
+  w.store.auto.started = true;
+  w.windows.clear();
+  assert.strictEqual(await A.tick(w.env), 'gone');
+  assert.strictEqual(w.store.autoBackoff.misses, 0);
 });
 
 test('a window closed while nobody heard it: forgotten, and counted as a miss', async () => {
@@ -195,7 +245,7 @@ test('the press records the episode the window opened on first, then the rest as
 test('the words on the waiting page: how many, the one press, the shortcut when there is one, how to skip', () => {
   const t = A.noticeText([job(2, 5), job(3, 7)], 'Alt+Shift+S');
   assert.match(t, /2 episodes wait for clips \(12 lines\)/);
-  assert.match(t, /Click the Ukai icon in this window \(or press Alt\+Shift\+S\) once/);
+  assert.match(t, /Click the Ukai icon in this window's toolbar \(or click into this window, then press Alt\+Shift\+S\) once/);
   assert.match(t, /Close this window to skip/);
   const one = A.noticeText([job(2, 1)], '');
   assert.match(one, /1 episode waits for clips \(1 line\)/);

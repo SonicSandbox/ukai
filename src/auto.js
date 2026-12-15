@@ -10,9 +10,12 @@
 //   token() -> string|null, jobs(token) -> {status, jobs}
 //   players() -> [tab]       // the learner's tabs holding a player (Ukai's own excluded)
 //   busy() -> bool           // a batch or season walk runs, or one of Ukai's own windows is open
-//   open(url) -> {tabId, windowId} | {error}, notice(tabId, jobs), close(windowId), stop(), exists(windowId) -> bool
+//   open(url) -> {tabId, windowId} | {error}, notice(tabId, jobs), stop(), exists(windowId) -> bool,
+//   close(tabId, windowId)   // Ukai's tab (the whole window when nothing else is in it)
+//   result() -> the last finished run's result, or null
 // }
-// 'auto' = {tabId, windowId, job, opened, started}: the window Ukai opened by itself (session storage).
+// 'auto' = {tabId, windowId, job, opened, started, forPlayer?}: the window Ukai opened by itself (session storage).
+// src/background.js runs tick, windowGone and the press's `started` one at a time.
 (function (root) {
   const MIN = 60 * 1000;
   const IGNORED_AFTER = 10 * MIN; // a window nobody pressed is closed after this long
@@ -21,21 +24,38 @@
 
   const backoffMs = (misses) => BACKOFF[Math.min(Math.max(misses, 1), BACKOFF.length) - 1];
 
+  async function miss(env) {
+    const b = (await env.get('autoBackoff')) || { misses: 0 };
+    const next = { misses: b.misses + 1, nextAt: env.now() + backoffMs(b.misses + 1) };
+    await env.set('autoBackoff', next);
+    return next;
+  }
+
   // One look (the alarm each minute, a tab that became a player). -> what it did, for the log and the tests:
   // 'off' | 'later' | 'busy' | 'player' | 'none' | 'opened' | 'refused' | 'waiting' | 'running' | 'closed-for-player' |
   // 'stopped-for-player' | 'closed-ignored' | 'gone'
   async function tick(env) {
     const w = await env.get('auto');
-    if (w && !(await env.exists(w.windowId))) { await windowGone(env, w.windowId, null); return 'gone'; } // a close not heard
+    if (w && !(await env.exists(w.windowId))) { await windowGone(env, w.windowId, await env.result()); return 'gone'; } // a close not heard
     if (w) {
-      // his watching comes first: a window that waits is closed, a run is stopped (its lines stay waiting)
+      // his watching comes first: a window that waits is closed, a run is stopped (its lines stay waiting). Not a
+      // miss: he did not turn it down, and no window comes while he watches anyway.
       if ((await env.players()).length) {
-        if (w.started) { await env.stop(); return 'stopped-for-player'; }
-        await env.close(w.windowId);
+        if (w.started) {
+          await env.set('auto', Object.assign({}, w, { forPlayer: true }));
+          await env.stop();
+          return 'stopped-for-player';
+        }
+        await env.remove('auto');
+        await env.close(w.tabId, w.windowId);
         return 'closed-for-player';
       }
       if (w.started) return 'running';
-      if (env.now() - w.opened > IGNORED_AFTER) { await env.close(w.windowId); return 'closed-ignored'; }
+      if (env.now() - w.opened > IGNORED_AFTER) {
+        await windowGone(env, w.windowId, null);
+        await env.close(w.tabId, w.windowId);
+        return 'closed-ignored';
+      }
       return 'waiting';
     }
     if (!(await env.get('autoRecord'))) return 'off';
@@ -47,28 +67,47 @@
     if ((await env.players()).length) return 'player';
     const j = await env.jobs(token);
     if (j.status !== 'ok' || !j.jobs.length) return 'none';
-    // the players check again: asking Surasura took a moment, and he may have pressed play meanwhile
+    // both checks again: asking Surasura took a moment, and he may have pressed play or Record now meanwhile
+    if (await env.busy()) return 'busy';
     if ((await env.players()).length) return 'player';
     const job = j.jobs[0];
     const o = await env.open(job.url);
-    if (!o || o.error) return 'refused'; // not one of Ukai's sites: Surasura's address is never opened
+    if (!o || o.error) { await miss(env); return 'refused'; } // not one of Ukai's sites: never opened, not asked each minute
     await env.set('auto', { tabId: o.tabId, windowId: o.windowId, job: job.job, opened: env.now(), started: false });
     await env.notice(o.tabId, j.jobs);
     return 'opened';
   }
 
   // Ukai's window was closed (by him, by Ukai, or at the end of a run). `result`: the run's, when it finished.
-  // A run that recorded every episode resets the back-off; anything else counts as a miss.
+  // A run that recorded every episode resets the back-off; a run stopped for his player leaves it; anything else is a miss.
   async function windowGone(env, windowId, result) {
     const w = await env.get('auto');
     if (!w || w.windowId !== windowId) return null;
     await env.remove('auto');
-    const b = (await env.get('autoBackoff')) || { misses: 0 };
-    const next = w.started && result && result.status === 'done'
-      ? { misses: 0, nextAt: env.now() + AFTER_RUN }
-      : { misses: b.misses + 1, nextAt: env.now() + backoffMs(b.misses + 1) };
-    await env.set('autoBackoff', next);
-    return next;
+    if (w.forPlayer) return (await env.get('autoBackoff')) || { misses: 0, nextAt: 0 };
+    if (w.started && result && result.status === 'done') {
+      const next = { misses: 0, nextAt: env.now() + AFTER_RUN };
+      await env.set('autoBackoff', next);
+      return next;
+    }
+    return miss(env);
+  }
+
+  // Record now or the season walk takes over: a window still waiting for the press goes, without counting a miss
+  // (two of Ukai's windows would be two players on one account). -> the window's {tabId, windowId}, or null
+  async function giveWay(env) {
+    const w = await env.get('auto');
+    if (!w || w.started) return null;
+    await env.remove('auto');
+    return { tabId: w.tabId, windowId: w.windowId };
+  }
+
+  // the press in the window Ukai opened (startBatch answered ok): the run is on. False when that window is gone.
+  async function pressed(env, tabId) {
+    const w = await env.get('auto');
+    if (!w || w.tabId !== tabId) return false;
+    await env.set('auto', Object.assign({}, w, { started: true }));
+    return true;
   }
 
   // the jobs in the order to record: the one the window opened on first, then the rest as Surasura lists them
@@ -81,12 +120,12 @@
   function noticeText(jobs, shortcut) {
     const lines = jobs.reduce((n, x) => n + x.lines.length, 0);
     const eps = jobs.length === 1 ? '1 episode waits' : jobs.length + ' episodes wait';
-    return `鵜 Ukai: ${eps} for clips (${lines} line${lines === 1 ? '' : 's'}). Click the Ukai icon in this window` +
-      (shortcut ? ` (or press ${shortcut})` : '') + ' once: it records them all, muted, and closes this window. ' +
+    return `鵜 Ukai: ${eps} for clips (${lines} line${lines === 1 ? '' : 's'}). Click the Ukai icon in this window's toolbar` +
+      (shortcut ? ` (or click into this window, then press ${shortcut})` : '') + ' once: it records them all, muted, and closes this window. ' +
       'Close this window to skip; Ukai asks again later.';
   }
 
-  const api = { tick, windowGone, order, noticeText, backoffMs, IGNORED_AFTER, AFTER_RUN };
+  const api = { tick, windowGone, giveWay, pressed, order, noticeText, backoffMs, IGNORED_AFTER, AFTER_RUN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraAuto = api;
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -41,30 +41,37 @@ test('Netflix\'s back arrow pressed, the player goes: on, after a moment for the
 
 test('two of his tabs hold a player: each is left, in turn', async () => {
   const w = world();
-  assert.ok((await L.leavePlayers([{ id: 7 }, { id: 8 }], w.env)).ok);
+  assert.ok((await L.leavePlayers([{ id: 7, url: WATCH }, { id: 8, url: WATCH }], w.env)).ok);
   assert.deepStrictEqual(w.did, [['press', 7], ['press', 8]]);
 });
 
-test('no back control known (Disney+): not ok, with its reason, and nothing waited for', async () => {
+test('a Disney+ player among them: nothing is pressed at all (his Netflix video is not left for nothing)', async () => {
+  const w = world();
+  const r = await L.leavePlayers([{ id: 7, url: WATCH }, { id: 8, url: 'https://www.disneyplus.com/play/abc' }], w.env);
+  assert.deepStrictEqual(r, { ok: false, why: 'Ukai can press the back arrow only on Netflix, not on Disney+' });
+  assert.deepStrictEqual(w.did, []);
+});
+
+test('no back control in the page: not ok, with its reason, and nothing waited for', async () => {
   const w = world({ answer: () => ({ ok: false, why: 'Ukai knows no back control on this site' }) });
-  assert.deepStrictEqual(await L.leavePlayers([{ id: 7 }], w.env), { ok: false, why: 'Ukai knows no back control on this site' });
+  assert.deepStrictEqual(await L.leavePlayers([{ id: 7, url: WATCH }], w.env), { ok: false, why: 'Ukai knows no back control on this site' });
   assert.strictEqual(w.slept, 0);
 });
 
 test('the first tab cannot be left: the second is not touched', async () => {
   const w = world({ answer: (id) => (id === 7 ? { ok: false, why: 'Netflix\'s back arrow was not found' } : null) });
-  assert.strictEqual((await L.leavePlayers([{ id: 7 }, { id: 8 }], w.env)).ok, false);
+  assert.strictEqual((await L.leavePlayers([{ id: 7, url: WATCH }, { id: 8, url: WATCH }], w.env)).ok, false);
   assert.deepStrictEqual(w.did, [['press', 7]]);
 });
 
 test('pressed, but the player stays: not ok after 10 s (today\'s words follow)', async () => {
   const w = world({ goneAfter: { 7: Infinity } });
-  assert.deepStrictEqual(await L.leavePlayers([{ id: 7 }], w.env), { ok: false, why: 'the player did not close' });
+  assert.deepStrictEqual(await L.leavePlayers([{ id: 7, url: WATCH }], w.env), { ok: false, why: 'the player did not close' });
   assert.ok(w.clock > L.GONE_MS && w.clock < L.GONE_MS + 1000);
 });
 
 test('the page throws, or nothing to leave', async () => {
-  assert.strictEqual((await L.leavePlayers([{ id: 7 }], world({ throws: true }).env)).why, 'boom');
+  assert.strictEqual((await L.leavePlayers([{ id: 7, url: WATCH }], world({ throws: true }).env)).why, 'boom');
   const w = world();
   assert.deepStrictEqual(await L.leavePlayers([], w.env), { ok: true });
   assert.strictEqual(w.slept, 0);

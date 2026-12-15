@@ -73,7 +73,7 @@ popup then shows "N episodes wait: M lines". What you do:
 
 **Record by itself** *(an option in Ukai's settings, off by default)*: when episodes wait, Ukai opens its small window
 by itself on the first one, without taking the focus, and its page says what to do: **click the Ukai icon in that
-window once** (or Alt+Shift+S). That one click records every waiting episode, then the window closes. It never opens
+window's toolbar once** (or click into that window, then Alt+Shift+S). That one click records every waiting episode, then the window closes. It never opens
 while one of your tabs holds a Netflix or Disney+ player; if you start a video while its window waits, the window closes,
 and a run that has started stops (its lines stay waiting). Close the window to skip: Ukai asks again after 30 minutes,
 then 2 hours, then every 8 hours, until a run records everything. A window nobody clicks closes after 10 minutes.

@@ -8,8 +8,14 @@
   const GONE_MS = 10000; // the player has this long to go after the press
   const SETTLE_MS = 1500; // then a moment for the site to let the video go, before Ukai's window asks for one
 
+  const onNetflix = (url) => {
+    try { const h = new URL(String(url)).hostname.toLowerCase(); return h === 'netflix.com' || h.endsWith('.netflix.com'); } catch (e) { return false; }
+  };
+
   // tabs: his tabs holding a player. -> {ok: true} | {ok: false, why}
   async function leavePlayers(tabs, env) {
+    // all or nothing: his Netflix video is not left for a Disney+ one that would stay anyway
+    if (!tabs.every((t) => onNetflix(t.url))) return { ok: false, why: 'Ukai can press the back arrow only on Netflix, not on Disney+' };
     for (const t of tabs) {
       let r;
       try { r = await env.press(t.id); } catch (e) { r = { ok: false, why: String((e && e.message) || e) }; }
