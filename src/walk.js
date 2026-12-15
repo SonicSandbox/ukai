@@ -5,9 +5,13 @@
 //   player:   {seek(t), play(), pause(), state() -> {ok, t, paused, seeking, readyState, url, blocker, apiReady},
 //              playVideo()? -> {ok} | {error}  (the <video> element's own play(), the last try when the site's play does nothing)}
 //   recorder: {start() -> Promise, stop() -> Promise<{size}>}      (one clip at a time)
-//   api:      {postClip(job, n, blob, start, end) -> 'ok'|'gone'|'toolarge'|'abort', postDone(job, failed) -> bool}
-//   (postClip / postDone -> 'abort' / false while env.shouldStop() count as a Stop)
-//   navigate(url), streamAlive() -> bool, sleep(ms), now() -> ms, shouldStop() -> bool, onProgress(p)
+//   api:      {postClip(job, n, blob, start, end) -> 'ok'|'gone'|'toolarge'|'abort',
+//              postDone(job, failed) -> bool   (never cut short by a Stop: the done after a Stop is what makes the cards),
+//              openFailed(job)? -> the episode's failed opens so far, this one counted, across runs,
+//              opened(job)? (its count goes)}
+//   (postClip -> 'abort' while env.shouldStop() counts as a Stop)
+//   navigate(url), settled(ok)? (an episode's opening is over), streamAlive() -> bool, sleep(ms), now() -> ms,
+//   shouldStop() -> bool, stopWhy()? -> the words a Stop gives the lines it leaves ('stopped' when none), onProgress(p)
 // }
 (function (root) {
   const MAX_CLIP = 40 * 1024 * 1024;
@@ -18,7 +22,9 @@
   const REOPENS = 2;
   const STOP = { stop: true };
   const ABORT = { abort: true };
-  const END = { ended: true }; // Ukai's window / its capture is gone: stop, post nothing, the lines stay waiting
+  const END = { ended: true }; // the recorded tab / its capture is gone: stop as a Stop does
+  const OPEN_TRIES = 3; // an episode that would not open this often, across runs (removed, another region): given up
+  const CANT_OPEN = 'couldn\'t open the episode (tried ' + OPEN_TRIES + ' times)';
   // a failure worth a second try at the end of the job (the player's moods), not one a second try repeats (a black
   // picture, silence, a clip too large)
   const TRANSIENT = /^(seek failed|play did not start|playback stalled|player blocked|timed out|error:)/;
@@ -125,6 +131,8 @@
     }
   }
 
+  const postDoneSafe = (env, job, failed) => Promise.resolve().then(() => env.api.postDone(job, failed)).catch(() => false);
+
   async function tryLine(job, line, env) {
     try {
       return await recordLine(job, line, env);
@@ -134,14 +142,18 @@
     }
   }
 
-  // -> {status: 'done'|'stopped'|'aborted'|'ended'|'stuck', recorded, failed:[{n,why}], left?, why?}
+  // -> {status: 'done'|'stopped'|'aborted'|'ended'|'stuck', recorded, failed:[{n,why}], left?, why?, closed?}
   // A failed line never ends the job early: 3 in a row of the player's moods open the episode again (twice at most),
   // and those lines get one more try at the end. A player that still won't play leaves the job 'stuck': no done is
   // posted, so its lines (`left`) stay waiting at Surasura for the next run, never reported failed (its clips become
   // cards once a later run finishes the episode: Surasura makes cards on `done`).
+  // A Stop (or the tab / capture gone) after this run sent a clip of the episode: `done` goes at once, every line not
+  // recorded failed with the Stop's words (`closed` of them), so Surasura makes the cards from the clips it has now and
+  // those lines come back when he mines again. No clip sent yet: nothing is posted, its lines stay waiting.
   async function walkJob(job, env, prog) {
     let failed = [];
     let recorded = 0, streak = 0, hard = 0, hardWhy = '', reopens = 0;
+    const got = new Set(); // the lines with a clip at Surasura (or dropped there: `gone`)
     const lines = job.lines;
     const progress = (i, again) => env.onProgress(Object.assign({}, prog, { line: i + 1, lines: lines.length, recorded, failed: failed.length }, again ? { again: true } : {}));
     try {
@@ -161,7 +173,7 @@
         }
         progress(i);
         const r = await tryLine(job, lines[i], env);
-        if (r.ok) { if (!r.gone) recorded++; streak = 0; hard = 0; }
+        if (r.ok) { got.add(lines[i].n); if (!r.gone) recorded++; streak = 0; hard = 0; }
         else {
           failed.push({ n: lines[i].n, why: r.why });
           if (TRANSIENT.test(r.why)) { streak++; hard = 0; } else { hard++; hardWhy = r.why; streak = 0; }
@@ -175,15 +187,21 @@
         progress(lines.length - 1, true);
         const r = await tryLine(job, lines.find((l) => l.n === again[k].n), env);
         if (r.ok) {
+          got.add(again[k].n);
           if (!r.gone) recorded++;
           failed = failed.filter((f) => f !== again[k]);
         }
       }
     } catch (e) {
-      if (e === STOP) return { status: 'stopped', recorded, failed };
       if (e === ABORT) return { status: 'aborted', recorded, failed };
-      if (e === END) return { status: 'ended', recorded, failed };
-      throw e;
+      if (e !== STOP && e !== END) throw e;
+      const status = e === STOP ? 'stopped' : 'ended';
+      if (!recorded) return { status, recorded, failed };
+      const why = (env.stopWhy && env.stopWhy()) || 'stopped';
+      const named = new Set(failed.map((f) => f.n));
+      const rest = lines.filter((l) => !got.has(l.n) && !named.has(l.n)).map((l) => ({ n: l.n, why }));
+      const posted = await postDoneSafe(env, job, failed.concat(rest));
+      return Object.assign({ status, recorded, failed }, posted ? { closed: rest.length } : {});
     }
     if (!(await env.api.postDone(job, failed))) return { status: env.shouldStop() ? 'stopped' : 'aborted', recorded, failed };
     return { status: 'done', recorded, failed };
@@ -193,6 +211,17 @@
   // stopped playing). Waits for the site's player too, also when the page already shows the episode: the one click
   // can start a run a second after Ukai's window opened, before Netflix's player answers. -> {ok} | {ok:false, why, fatal?}
   async function openJob(job, env, fresh) {
+    let o = null;
+    try {
+      o = await openJobInner(job, env, fresh);
+      return o;
+    } finally {
+      // the tab's address may move by itself while an episode opens (the site's redirects): over now, either way
+      if (env.settled) await Promise.resolve().then(() => env.settled(!!(o && o.ok))).catch(() => {});
+    }
+  }
+
+  async function openJobInner(job, env, fresh) {
     const P = env.player;
     const s0 = await P.state().catch(() => ({ ok: false }));
     if (fresh || !(s0.ok && s0.url && s0.url.includes(job.video_id))) await env.navigate(job.url);
@@ -233,7 +262,7 @@
     }
   }
 
-  // jobs in the order to walk, in Ukai's own window. -> {status, results:[{job, status, recorded, failed}], message?}
+  // jobs in the order to walk, in the tab recorded (his, or Ukai's own window's). -> {status, results:[{job, status, recorded, failed}], message?}
   async function runBatch(jobs, env) {
     return runJobs(jobs, env);
   }
@@ -251,20 +280,32 @@
       if (!o.ok) {
         if (o.fatal) return { status: 'needs-click', results, message: `${o.why}. Press Record now again to go on with "${job.title}".` };
         // the episode would not open (a profile or "still watching" screen, a slow player): its lines stay waiting for
-        // the next run, never reported failed; the next episode may open
+        // the next run, never reported failed; the next episode may open. The OPEN_TRIES-th time across runs (removed
+        // from the site, another region): `done` with every line failed, so it is not tried for good.
+        const tries = env.api.openFailed ? await Promise.resolve().then(() => env.api.openFailed(job)).catch(() => 0) : 0;
+        if (tries >= OPEN_TRIES) {
+          const failed = job.lines.map((l) => ({ n: l.n, why: CANT_OPEN }));
+          if (await postDoneSafe(env, job, failed)) {
+            if (env.api.opened) await Promise.resolve().then(() => env.api.opened(job)).catch(() => {});
+            results.push({ job: job.job, status: 'done', recorded: 0, failed });
+            continue;
+          }
+        }
         results.push({ job: job.job, status: 'stuck', recorded: 0, failed: [], left: job.lines.length, why: o.why });
         continue;
       }
+      if (env.api.opened) await Promise.resolve().then(() => env.api.opened(job)).catch(() => {});
       const r = await walkJob(job, env, prog);
       if (r.status !== 'ended') await goBack(env, o.was);
-      results.push(Object.assign({ job: job.job, status: r.status, recorded: r.recorded, failed: r.failed }, r.left ? { left: r.left } : {}));
+      results.push(Object.assign({ job: job.job, status: r.status, recorded: r.recorded, failed: r.failed }, r.left ? { left: r.left } : {},
+        r.closed ? { closed: r.closed } : {}));
       if (r.status === 'stuck') continue; // its lines wait at Surasura; the next episode may play
       if (r.status !== 'done') return { status: r.status, results };
     }
     return { status: 'done', results };
   }
 
-  const api = { walkJob, openJob, runBatch, goBack, STOP, ABORT };
+  const api = { walkJob, openJob, runBatch, goBack, STOP, ABORT, OPEN_TRIES, CANT_OPEN };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraWalk = api;
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -81,6 +81,12 @@ new lines. Without `rev` Surasura closes the job only once every line has a clip
 
 `GET /v1/jobs` lists each job's `"rev": <int>` beside its `lines`.
 
+Ukai posts `done` in two more cases (no change to the call): after a **Stop** (or the tab gone) once it sent at least
+one clip of the episode, with every line not recorded in `failed` as `"stopped"` (or `"stopped (you left the tab)"`,
+`"stopped (the tab was closed)"`), so the cards come from the clips that arrived; and for an episode that **would not
+open 3 times** across runs, with every line `"couldn't open the episode (tried 3 times)"`. A Stop before any clip of an
+episode posts nothing: its lines stay listed.
+
 ## Optional in v1's POST /v1/online-subtitle
 `"cover": "<base64 JPEG or PNG, at most 400 KB>"` — the show's artwork as the page shows it. Surasura may ignore it.
 

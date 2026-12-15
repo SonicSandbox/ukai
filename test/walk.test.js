@@ -181,12 +181,44 @@ test('stalled playback is skipped', async () => {
   assert.match(w.done[0].failed[0].why, /stalled|play did not start/);
 });
 
-test('Stop: no done is posted, rest is left for later', async () => {
+test('Stop after a clip: done goes at once, every line not recorded failed "stopped", so the cards come from the clips now', async () => {
   const w = world({ stopAfter: 1 });
-  const r = await W.runBatch([job(1, [[0, 10, 12], [1, 20, 22], [2, 30, 32]])], w.env);
+  const jobs = [job(1, [[0, 10, 12], [1, 20, 22], [2, 30, 32]]), job(2, [[0, 10, 12]], { video_id: 'V2', url: 'https://x/watch/V2' })];
+  const r = await W.runBatch(jobs, w.env);
   assert.strictEqual(r.status, 'stopped');
   assert.strictEqual(w.clips.length, 1);
+  assert.deepStrictEqual(w.done, [{ job: 1, failed: [{ n: 1, why: 'stopped' }, { n: 2, why: 'stopped' }] }]);
+  assert.strictEqual(r.results[0].closed, 2);
+  assert.strictEqual(r.results.length, 1, 'the next episode, never started, stays waiting: no done for it');
+});
+
+test('Stop with his reason (he left the tab): the lines carry it; a line already failed keeps its own words', async () => {
+  const w = world();
+  w.env.stopWhy = () => 'stopped (you left the tab)';
+  let n = 0;
+  w.env.api.postClip = async (jb, ln) => { n++; if (n === 3) w.stopAfter = 0; w.clips.push({ job: jb.job, n: ln }); return 'ok'; };
+  w.env.player.seek = ((seek) => async (t) => (t > 25 && t < 35 ? undefined : seek(t)))(w.env.player.seek); // line 2 never lands
+  const r = await W.runBatch([job(1, [[0, 10, 12], [1, 20, 22], [2, 30, 32], [3, 40, 42], [4, 50, 52]])], w.env);
+  assert.strictEqual(r.status, 'stopped');
+  const f = w.done[0].failed;
+  assert.deepStrictEqual(f.map((x) => x.n), [2, 4], 'recorded lines (0, 1, 3) are never in failed');
+  assert.match(f[0].why, /^seek failed/);
+  assert.deepStrictEqual(f[1].why, 'stopped (you left the tab)');
+});
+
+test('Stop before any clip of the episode: nothing posted, its lines stay waiting for the next Record now', async () => {
+  const w = world({ stopAfter: 0 });
+  const r = await W.runBatch([job(1, [[0, 10, 12], [1, 20, 22]])], w.env);
+  assert.strictEqual(r.status, 'stopped');
   assert.strictEqual(w.done.length, 0);
+});
+
+test('the done after a Stop that Surasura does not take: the lines stay waiting, nothing said closed', async () => {
+  const w = world({ stopAfter: 1 });
+  w.env.api.postDone = async () => false;
+  const r = await W.runBatch([job(1, [[0, 10, 12], [1, 20, 22]])], w.env);
+  assert.strictEqual(r.status, 'stopped');
+  assert.strictEqual(r.results[0].closed, undefined);
 });
 
 test('Surasura stops answering: abort, no done', async () => {
@@ -260,13 +292,13 @@ test('afterwards each episode is put back where it opened (the learner\'s point)
   assert.strictEqual(w2.playing, false);
 });
 
-test('the window/capture dying mid-batch stops quietly: no failed lines posted, no done, next jobs untouched', async () => {
+test('the tab / capture gone mid-episode: as a Stop, the clips it sent become cards; the next episode is never opened', async () => {
   const w = world({ dieAfterClips: 1 });
   const jobs = [job(1, [[0, 10, 12], [1, 20, 22], [2, 30, 32]]), job(2, [[0, 10, 12]], { video_id: 'V2', url: 'https://x/watch/V2' })];
   const r = await W.runBatch(jobs, w.env);
   assert.strictEqual(r.status, 'ended');
   assert.strictEqual(w.clips.length, 1);
-  assert.strictEqual(w.done.length, 0, 'the remaining lines stay waiting at Surasura');
+  assert.deepStrictEqual(w.done, [{ job: 1, failed: [{ n: 1, why: 'stopped' }, { n: 2, why: 'stopped' }] }]);
   assert.strictEqual(w.url, 'https://x/watch/V1', 'job 2 was never opened');
 });
 
@@ -335,6 +367,50 @@ test('a refused site play (Disney+\'s play is the element\'s own) is a try that 
   delete w2.env.player.playVideo;
   await W.runBatch([job(1, [[0, 100, 103]])], w2.env);
   assert.match(w2.done[0].failed[0].why, /^play did not start \(NotAllowedError\)/);
+});
+
+test('an episode that won\'t open the 3rd time across runs (removed, another region): done, every line failed, never tried for good', async () => {
+  const counts = {};
+  const run = async () => {
+    const w = world();
+    w.env.navigate = async (u) => { w.url = u.includes('V2') ? u : 'https://x/title/gone'; w.t = 0; };
+    const forgot = [];
+    w.env.api.openFailed = async (jb) => (counts[jb.job] = (counts[jb.job] || 0) + 1);
+    w.env.api.opened = async (jb) => { forgot.push(jb.job); delete counts[jb.job]; };
+    w.url = 'https://x/browse';
+    const jobs = [job(1, [[0, 10, 12], [1, 20, 22]]), job(2, [[0, 10, 12]], { video_id: 'V2', url: 'https://x/watch/V2' })];
+    return { r: await W.runBatch(jobs, w.env), w, forgot };
+  };
+  for (const k of [1, 2]) {
+    const { r, w } = await run();
+    assert.strictEqual(r.results[0].status, 'stuck', 'run ' + k + ': still waits');
+    assert.deepStrictEqual(w.done.map((d) => d.job), [2]);
+  }
+  const { r, w, forgot } = await run();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(r.results[0])), { job: 1, status: 'done', recorded: 0,
+    failed: [{ n: 0, why: 'couldn\'t open the episode (tried 3 times)' }, { n: 1, why: 'couldn\'t open the episode (tried 3 times)' }] });
+  assert.deepStrictEqual(w.done.map((d) => d.job), [1, 2]);
+  assert.deepStrictEqual(forgot, [1, 2], 'given up: its count goes; the good open forgets job 2\'s');
+  assert.deepStrictEqual(counts, {});
+});
+
+test('an episode that opens resets its count: one bad evening never adds up to giving it up', async () => {
+  const counts = { 1: 2 };
+  const w = world();
+  w.env.api.openFailed = async (jb) => (counts[jb.job] = (counts[jb.job] || 0) + 1);
+  w.env.api.opened = async (jb) => { delete counts[jb.job]; };
+  await W.runBatch([job(1, [[0, 10, 12]])], w.env);
+  assert.deepStrictEqual(counts, {});
+});
+
+test('each opening ends with settled (ok or not): the site\'s redirects meanwhile are not read as his move', async () => {
+  const said = [];
+  const w = world();
+  w.env.settled = async (ok) => said.push(ok);
+  w.env.navigate = async (u) => { w.url = u.includes('V2') ? u : 'https://x/profiles'; w.t = 0; };
+  w.url = 'https://x/browse';
+  await W.runBatch([job(1, [[0, 10, 12]]), job(2, [[0, 10, 12]], { video_id: 'V2', url: 'https://x/watch/V2' })], w.env);
+  assert.deepStrictEqual(said, [false, true]);
 });
 
 test('an episode that won\'t open: its lines stay waiting (no done, none failed) and the next episode is recorded', async () => {

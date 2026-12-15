@@ -12,7 +12,6 @@
 <div class="page">
 <div id="pair" hidden></div>
 <div id="yt" hidden></div>
-<div id="seasonPending" hidden></div>
 <div id="mining" hidden></div>
 <div id="main">
   <div id="none" hidden></div>
@@ -30,6 +29,7 @@
   <div id="queue" class="muted"></div>
 </div>
 <!-- probe:start -->
+<div id="probeBox" hidden>
 <hr>
 <details>
   <summary>Capture probe (try by hand)</summary>
@@ -37,6 +37,7 @@
   <button id="probe">Run capture probe</button>
   <div id="probeOut"></div>
 </details>
+</div>
 <!-- probe:end -->
 </div>
 <script src="../ui/hint.js"></script>
@@ -45,11 +46,9 @@
 <script src="../src/youtube.js"></script>
 <script src="../src/hosts.js"></script>
 <script src="../src/auto.js"></script>
-<script src="../src/leave.js"></script>
 <!-- probe:start -->
 <script src="probe.js"></script>
 <!-- probe:end -->
 <script src="pair.js"></script>
-<script src="season.js"></script>
 <script src="mining.js"></script>
 <script src="popup.js"></script>

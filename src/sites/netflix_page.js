@@ -31,26 +31,6 @@
     blocker() {
       return document.querySelector('[data-uia="interrupt-autoplay-paused"]') ? 'are-you-still-watching' : null;
     },
-    // The player's own back arrow, pressed (only on the learner's press in the popup: src/leave.js). Its controls are
-    // in the page only while they show, so a mouse move over the video wakes them first. -> {ok} | {ok:false, why}
-    async leave() {
-      const find = () => {
-        const e = document.querySelector('[data-uia="control-nav-back"], [data-uia="nfplayer-exit"]');
-        return e && (e.matches('button') ? e : e.querySelector('button') || e);
-      };
-      let b = find();
-      for (let i = 0; !b && i < 20; i++) {
-        const v = document.querySelector('video');
-        const r = v ? v.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
-        const at = { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
-        (v || document.body).dispatchEvent(new MouseEvent('mousemove', at));
-        await new Promise((res) => setTimeout(res, 100));
-        b = find();
-      }
-      if (!b) return { ok: false, why: 'Netflix\'s back arrow was not found' };
-      b.click();
-      return { ok: true };
-    },
   };
   DEBUG && console.log('[surasura] netflix page player ready');
 })();

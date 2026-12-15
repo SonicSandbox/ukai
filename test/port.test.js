@@ -186,7 +186,7 @@ test('bounded: the answer when it comes, words when it does not', async () => {
 });
 
 test('the popup never waits on Ukai\'s background without a bound (a background that failed to load answers nothing)', () => {
-  for (const f of ['popup/popup.js', 'popup/mining.js', 'popup/season.js', 'popup/pair.js', 'popup/probe.js']) {
+  for (const f of ['popup/popup.js', 'popup/mining.js', 'popup/pair.js', 'popup/probe.js']) {
     const s = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
     assert.ok(!/await\s+chrome\.runtime\.sendMessage/.test(s), f + ' awaits chrome.runtime.sendMessage with no bound');
   }

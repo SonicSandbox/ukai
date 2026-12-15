@@ -19,7 +19,7 @@ Ukai brings the subtitles and clips of what you watch home to your local Surasur
 
 | 📥 Subtitles into your library | 🎬 Clips for your cards |
 | :---: | :---: |
-| One click sends the subtitles of the episode you are watching to Surasura, where it lands in the library like a YouTube transcript. | When Surasura picks lines for your Anki cards, Ukai records one short clip (picture + sound) of each line, in a window of its own. |
+| One click sends the subtitles of the episode you are watching to Surasura, where it lands in the library like a YouTube transcript. | When Surasura picks lines for your Anki cards, Ukai records one short clip (picture + sound) of each line, muted, in the tab you press in, then brings it back. |
 | **📚 A whole season** *(experimental, Netflix)* | **▶️ YouTube** |
 | Walks your tab through the season's episodes and sends each one's subtitles, then brings you back. | On a video or a playlist, sends its link to Surasura. Nothing is recorded or downloaded. |
 
@@ -58,19 +58,18 @@ once.*
 Surasura queues an episode, picks its words and waits for one short video clip (picture + sound, webm) per line. The
 popup then shows "🎬 N episodes · M lines" (the ? beside it says how it works). What you do:
 
-1. Press **Record now**. Netflix and Disney+ play one video at a time, so a second player would just spin: if one of
-   your tabs still holds a Netflix player, Ukai presses the player's own back arrow there first (no reload: you are back
-   where you were in the menu), waits for the player to close, then goes on. That is the only time it touches your tab,
-   and only on your press. On Disney+, or when the arrow can't be found, the popup asks you to go back yourself.
-2. Ukai opens a small window **of its own** on the episode (muted, paused); its page says only what to click.
-   **Click the Ukai icon in that window once: that click starts the recording.** Chrome only lets an extension capture
-   a tab after you invoke the extension on that tab, and nothing fakes it: the Record now press was in your own tab, so
-   it can't count for Ukai's window. (Shortcut: **Alt+Shift+S**, changeable at `chrome://extensions/shortcuts`.)
-3. Ukai records each picked line **silently** (nothing is played to your speakers), walks through every waiting
-   episode in the same window, keeps the window **small**, and closes it when done. The popup can be closed; progress
-   is in the popup when you reopen it ("🎬 1/2 · line 5/14 · ✓4 ✗1"). **Stop** ends it; clips already sent stay, lines
-   not done stay waiting. Don't start a video on Netflix while it runs.
-4. The result is one line in the mining box ("✓ 5 clips · 1 failed", the reasons behind its ?). The × puts it away;
+1. On a Netflix or Disney+ tab, press **Record now**: one press, and it starts. Opening Ukai on that tab is what
+   Chrome needs to let Ukai record it, so there is no second window and no extra click.
+2. That tab walks every waiting episode and records each picked line **muted** (only that tab: nothing it plays reaches
+   your speakers; your other tabs keep their sound). Leave the tab open and don't click in it. You may switch to other
+   tabs or windows, or minimize Chrome: a captured tab keeps playing for Ukai. Don't play Netflix in another tab
+   meanwhile (one video at a time per account: Ukai says so before it starts if one already plays).
+3. When it is done or stopped, the tab goes back to the address you pressed on (an episode page comes back paused), with
+   its sound as you had it. Progress is in the popup when you reopen it ("🎬 1/2 · line 5/14 · ✓4 ✗1").
+4. **Stop** ends it. The episode it was on is reported done at once, its lines not recorded marked "stopped", so
+   Surasura makes the cards from the clips that arrived; those lines come back the next time you mine. If you go to
+   another page in that tab, or close it, it stops the same way and never pulls you back.
+5. The result is one line in the mining box ("✓ 5 clips · 1 failed", the reasons behind its ?). The × puts it away;
    it goes by itself after 5 minutes. On an episode page of yours the mining box sits under the subtitle form.
 
 **Record by itself** *(an option in Ukai's settings ⚙, off by default; Surasura's Settings can turn it on or off
@@ -78,7 +77,7 @@ for Ukai, and then the box shows "set in Surasura")*: when episodes wait, Ukai o
 by itself on the first one, without taking the focus, and its page says what to do: **click the Ukai icon in that
 window's toolbar once** (Alt+Shift+S works too once you click into that window). That one click records every waiting episode, then the window closes. It never opens
 while one of your tabs holds a Netflix or Disney+ player; if you start a video while its window waits, the window closes,
-and a run that has started stops (its lines stay waiting). Close the window to skip: Ukai asks again after 30 minutes,
+and a run that has started stops (as Stop does). Close the window to skip: Ukai asks again after 30 minutes,
 then 2 hours, then every 8 hours, until a run records everything. A window nobody clicks closes after 10 minutes.
 
 <details>
@@ -93,34 +92,39 @@ then 2 hours, then every 8 hours, until a run records everything. A window nobod
   of the episode, then is listed in `done`. 3 such failures in a row open the episode again (twice at most); a player
   that still won't play, or an episode that won't open, leaves its lines **waiting** (no `done`: Surasura keeps them
   for the next run, and makes cards from its clips once a later run finishes it) and Ukai goes on with the next
-  episode. If Surasura stops answering, the batch stops.
+  episode. An episode that fails to open 3 times across runs (removed, not in your region) is reported `done` with
+  every line failed ("couldn't open the episode"), so it is not tried for good. If Surasura stops answering, the batch
+  stops.
 - **A clip that is exact silence or a black picture** (typical when hardware acceleration is on) is not sent: the line
   is reported as failed, with that advice; 3 in a row skip the rest of that episode with the same words.
 - **The page:** from before the seek until the clip is done, everything on the page except the video is made invisible
   (one attribute-based rule, black background, scrollbars hidden too; no class names guessed) and restored afterwards,
   also on failure or Stop.
-- **Silent:** the captured sound is not played back (Chrome takes a captured tab's sound from the speakers), and the
-  window is muted until the capture is live.
+- **Silent:** the captured sound is not played back (Chrome takes a captured tab's sound from the speakers). Ukai's own
+  window (Record by itself) is muted until the capture is live; your tab is muted again before the capture lets go.
+- **Not tied to focus:** the capture is held for the whole run, which keeps the page playing in a background tab, a
+  minimized window or one covered by another (measured on Edge with a test video; Chrome + Netflix is the live check).
 - **Put back where it began:** after each episode Ukai seeks back to the point the episode opened at (Netflix resumes at
   yours), plays a moment so the site saves it, and pauses, so *Continue watching* is not left at the last recorded line.
-- Ukai's own window is closed afterwards.
-- Only what plays in Ukai's own window is recorded; the stream itself is never downloaded or saved, and clips go only to
-  your Surasura on `127.0.0.1` (port 27631, or 27632–27635 when another program holds it).
+- Afterwards your tab goes back where you pressed; Ukai's own window (Record by itself) closes.
+- Only what plays in the tab you pressed in (or Ukai's own window) is recorded, only during that run; the stream itself
+  is never downloaded or saved, and clips go only to your Surasura on `127.0.0.1` (port 27631, or 27632–27635 when
+  another program holds it).
 
 </details>
 
 ### Send the whole season *(experimental, Netflix)*
 
 Netflix only delivers an episode's subtitle file when that episode's page plays. So the walk plays each episode of the
-season in **a window of Ukai's own**, muted, about 20–30 seconds each (roughly 10 minutes for 24 episodes), lets the
-player load the subtitles in the language you chose, and posts each one. It never walks your own tab (it only leaves its player for you, on your press).
+season **in the tab you press in**, muted, about 20–30 seconds each (roughly 10 minutes for 24 episodes), lets the
+player load the subtitles in the language you chose, and posts each one.
 
-1. In an episode, press **Plan the whole season**. (Switch subtitles on once for the show so Netflix remembers the language.)
-2. Netflix plays one video at a time, so Ukai leaves the video for you: it presses the player's own back arrow (no
-   reload) and shows **Start the season walk** in the same popup. If it can't, go back to the browse page yourself and
-   open Ukai again.
-3. Press **Start the season walk**. Ukai's window opens, walks the episodes and closes. Progress and Stop are
-   in the popup; an episode without that language is reported and skipped.
+1. In an episode, press **📺 Whole season · β**: one press, and the walk starts in that tab. (Switch subtitles on once
+   for the show so Netflix remembers the language.)
+2. Leave the tab open and don't click in it; other tabs and windows are fine. Progress and Stop are in the popup; an
+   episode without that language is reported and skipped.
+3. When it ends, the tab goes back to the episode you pressed on, paused. Going elsewhere in the tab, or closing it,
+   stops the walk.
 
 Not yet tried against a live account.
 
@@ -143,11 +147,12 @@ popup.
 </details>
 
 <details>
-<summary>The capture probe (by hand)</summary>
+<summary>The capture probe (developers only)</summary>
 
-The popup has **Run capture probe**: it records 5 s of the tab's audio and takes one picture of the video while it
-plays, shows both in the popup, and says whether each picture is black and whether the audio was silent. Nothing is
-saved or sent. It only tells you whether mining can work on your machine. Start the video first, then click it.
+A developer test, hidden from the popup and left out of the store zip. To show it in a source build, run
+`chrome.storage.local.set({devProbe: true})` in the popup's console (right-click the popup, Inspect). **Run capture
+probe** records 5 s of the tab's audio and takes one picture of the video while it plays, shows both in the popup, and
+says whether each picture is black and whether the audio was silent. Nothing is saved or sent.
 
 </details>
 
@@ -157,7 +162,7 @@ saved or sent. It only tells you whether mining can work on your machine. Start 
   page's own responses. The one thing it asks Netflix for itself is the title's cover image (once, from the player's
   own artwork link); nothing else is ever requested from Netflix/Disney+.
 - Never downloads, saves or decrypts the stream. Nothing to do with DRM. Audio/picture are recorded only in the mining
-  batch above (your own tab, one short clip per line) and the hand-run probe.
+  batch above (the tab you press Record now in, one short clip per line) and the developers' probe.
 - Sends only to your Surasura on `http://127.0.0.1`, port 27631 (or 27632–27635 when another program holds 27631).
   Permissions: Netflix and Disney+ pages, YouTube pages (the tab's address only), those five loopback ports, storage, alarms, `activeTab` and `tabCapture` (probe and mining) and `offscreen` (keeps
   the recorder alive when the popup closes).
@@ -170,6 +175,8 @@ saved or sent. It only tells you whether mining can work on your machine. Start 
 - *Send the whole season* has not yet been tried against a live account, nor have Disney+ clips (its player control
   is written from public knowledge).
 - With hardware acceleration on, clips can come out black; those lines are reported as failed, not sent.
+- Recording in your own tab while you are in another tab or window was measured on Edge with a test video, not yet on
+  Chrome + Netflix. The episodes a run opened stay in that tab's back history.
 
 <details>
 <summary>🛠️ Development</summary>

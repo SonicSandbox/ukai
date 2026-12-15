@@ -48,7 +48,6 @@ async function init() {
     setTimeout(queueLoop, 2000);
   })();
   if (await initYoutube()) return;
-  await initSeasonPending(tab);
   try {
     st = await chrome.tabs.sendMessage(tab.id, { type: 'getState' });
   } catch (e) {
@@ -97,7 +96,8 @@ async function init() {
   if (meta && meta.episodes && meta.episodes.length > 1 && st.site === 'netflix') {
     $('seasonBtn').hidden = false;
     $('seasonBtn').textContent = `📺 Whole season (${meta.episodes.length}) · β`;
-    $('seasonBtn').dataset.hint = `Experimental: plans all ${meta.episodes.length} episodes. Ukai leaves this video, then collects each episode's subtitles in a window of its own.`;
+    $('seasonBtn').dataset.hint = `Experimental, one press: this tab collects all ${meta.episodes.length} episodes' subtitles, muted ` +
+      `(about ${Math.ceil(meta.episodes.length * 25 / 60)} min), then comes back here. ` + SEASON_HERE;
     $('seasonBtn').onclick = () => startSeason(meta);
   }
   if (!i.title) say('⚠ No title from the player yet: check it', '', 'Move the mouse over the video and the player shows it.');
@@ -145,34 +145,35 @@ async function send() {
 }
 
 // probe:start
+// the developer's capture probe: hidden unless turned on in this browser (in the popup's console:
+// chrome.storage.local.set({devProbe: true})); never in the store zip
+chrome.storage.local.get('devProbe').then((o) => { $('probeBox').hidden = !o.devProbe; }).catch(() => {});
 $('probe').onclick = () => runProbe(tab, $('probeOut'), $('probe'));
 // probe:end
 init();
 
 async function startSeason(m) {
+  // one press: the walk runs in this tab at once (opening the popup here is Chrome's leave to hold its capture), and
+  // brings it back here after
   const lang = st.tracks.find((t) => t.key === $('track').value).language;
-  // Netflix plays one video at a time: the walk runs in a window of Ukai's own AFTER the player here is left. On this
-  // press Ukai presses the player's own back arrow in this tab (no reload), then shows Start here.
-  await chrome.storage.session.set({ season: { show: m.show, language: lang, episodes: m.episodes } });
-  const planned = `📺 ${m.episodes.length} episodes planned`;
-  const L = self.SurasuraLeave;
+  $('seasonBtn').disabled = true;
+  const fail = (why) => { say('✗ Couldn\'t start the season walk', 'bad', why); $('seasonBtn').disabled = false; };
+  // Netflix plays one video at a time: a video in another of his tabs would stop the walk's
   const own = Object.keys((await chrome.storage.session.get('own').catch(() => ({}))).own || {}).map(Number);
-  const mine = self.SurasuraHosts.watchTabs([tab], own); // never Ukai's own window: only his tab is left
-  let lv = { ok: false, why: '' };
-  if (mine.length) {
-    $('seasonBtn').disabled = true;
-    say(planned + ' · leaving this video…', '', 'Ukai presses the player\'s own back arrow here (no reload).');
-    lv = await L.leavePlayers(mine, L.chromeEnv(chrome, self.SurasuraHosts));
-    $('seasonBtn').disabled = false;
+  const H = self.SurasuraHosts;
+  if (H.watchTabs(await chrome.tabs.query({ url: ['*://*.netflix.com/*', '*://*.disneyplus.com/*'] }), own.concat([tab.id])).length) {
+    return fail('Netflix plays one video at a time: close the video in your other tab first.');
   }
-  if (!lv.ok) {
-    say(planned + ' · go back to the browse page first', 'bad', (lv.why ? 'Ukai couldn\'t leave this video (' + lv.why + '). ' : '') +
-      'Then open Ukai again and press Start. Ukai walks the season in a window of its own, never this tab.');
-    return;
-  }
+  let streamId;
+  try { streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id }); } catch (e) { return fail(String((e && e.message) || e)); }
+  const { token } = await chrome.storage.local.get('token');
+  let r;
+  try {
+    r = await toBackground({ type: 'startHere', kind: 'season', tabId: tab.id, streamId, token, episodes: m.episodes, language: lang }, 30000);
+  } catch (e) { return fail(bgWhy(e)); }
+  if (!r || !r.ok) return fail((r && r.why) || 'no answer');
   $('found').hidden = true;
-  say(planned + ' · press Start above', 'ok', 'Ukai left the video for you. It walks the season in a window of its own, never this tab.');
-  await initSeasonPending(tab);
+  if (mining) mining.refresh(); // the running line and its Stop
 }
 
 // YouTube: only hands links to Surasura (POST /v1/youtube); nothing is recorded there.

@@ -1,5 +1,6 @@
 // Record by itself, wired in src/background.js: the minute's look opens Ukai's window (not focused), the press in it
 // marks the run started, closing it backs off, and a tab of his becoming a player closes the waiting window.
+// Record now and the season walk, wired there too: the run uses the tab he pressed in (`lent`) and gives it back.
 const test = require('node:test');
 const assert = require('node:assert');
 const vm = require('node:vm');
@@ -13,6 +14,10 @@ const JOB = {
   job: 2, rev: 1, site: 'netflix', video_id: '81000002', url: 'https://www.netflix.com/watch/81000002', title: 'Show E02',
   pad_before: 1, pad_after: 1, lines: [{ n: 0, start: 705.29, end: 708.84 }, { n: 1, start: 912, end: 915.5 }],
 };
+
+// his tab, on Netflix's browse page, and Record now pressed in it
+const HIS = (extra) => Object.assign({ id: 7, windowId: 1, url: 'https://www.netflix.com/browse' }, extra);
+const RECORD_NOW = { type: 'startHere', kind: 'record', tabId: 7, streamId: 'sid', token: 'T', jobs: [JOB] };
 
 function store(init) {
   const o = Object.assign({}, init);
@@ -30,25 +35,31 @@ function store(init) {
 // A chrome event as Chrome makes it: none of the events background.js uses takes a filter, and Chrome throws on one
 // ("This event does not support filters") -- at the top of the service worker that stops the whole worker loading,
 // so every message from the popup (Send, Record now, the jobs' status) goes unanswered.
+// Several listeners each, as Chrome (a wait for a page's load listens beside the background's own): `on[name](...)`
+// calls them all and hands back the first one's answer.
 function event(on, name) {
+  const fs = [];
+  on[name] = (...a) => fs.slice().map((f) => f(...a))[0];
   return {
     addListener: (f, ...rest) => {
       if (rest.length) throw new TypeError('Error in invocation of ' + name + '.addListener: This event does not support filters');
-      on[name] = f;
+      fs.push(f);
     },
-    removeListener: () => {},
+    removeListener: (f) => { const i = fs.indexOf(f); if (i >= 0) fs.splice(i, 1); },
   };
 }
 
 // `hung`: Chrome calls that never answer (by name, e.g. 'windows.get'); `fastLock`: the lock's turn gives up at once
-// `playerReady`: the page's player answers ready to the quiet-until-ready wait
-function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null, slowJobs = null, fastLock = false, playerReady = false } = {}) {
+// `playerReady`: the page's player answers ready to the quiet-until-ready wait; `slowStart`: a promise the recorder's
+// start waits for
+function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null, slowJobs = null, fastLock = false, playerReady = false, slowStart = null } = {}) {
   const on = {};
   const hung = new Set();
   const did = [];
   const calls = [];
   const windows = new Set();
   const offscreen = { state: 'idle' };
+  Object.defineProperty(offscreen, 'got', { value: [], enumerable: false }); // what the recorder was sent
   const chrome = {
     storage: { local: store(local), session: store({}), onChanged: event(on, 'storage') },
     runtime: {
@@ -58,8 +69,13 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
       getContexts: async () => [{}],
       sendMessage: async (m) => {
         did.push(['runtime.sendMessage', m.type]);
+        if (m.to === 'offscreen') offscreen.got.push(plain(m));
         if (m.to === 'offscreen' && m.type === 'status') return offscreen;
-        if (m.to === 'offscreen' && m.type === 'start') { offscreen.state = 'running'; return { ok: true }; }
+        if (m.to === 'offscreen' && (m.type === 'start' || m.type === 'startSeason')) {
+          if (slowStart) await slowStart;
+          offscreen.state = 'running';
+          return { ok: true };
+        }
         return { ok: true };
       },
     },
@@ -73,12 +89,21 @@ function loadBackground({ local = {}, tabs = [], jobs = [JOB], slowCreate = null
         }
         return tabs.filter((t) => t.windowId === q.windowId);
       },
-      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('No tab'); return t; },
+      get: async (id) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error('No tab'); return Object.assign({ mutedInfo: { muted: false } }, t); },
       remove: async (id) => { did.push(['tabs.remove', id]); tabs.splice(tabs.findIndex((t) => t.id === id), 1); },
-      update: async (id, v) => { did.push(['tabs.update', id, v]); },
+      // a new address: the tab has it, and Chrome says so (the address, then the load complete)
+      update: async (id, v) => {
+        did.push(['tabs.update', id, plain(v)]);
+        const t = tabs.find((x) => x.id === id);
+        if (t && v.url) {
+          t.url = v.url;
+          setImmediate(() => { on.updated(id, { url: v.url }); setImmediate(() => on.updated(id, { status: 'complete' })); });
+        }
+      },
       // the page's player answers ready (Record now's quiet-until-ready wait pauses it once)
       sendMessage: async (id, m) => { did.push(['tabs.sendMessage', id, plain(m)]); return m.op === 'state' ? { result: { ok: true, apiReady: !!playerReady } } : { ok: true }; },
       onUpdated: event(on, 'updated'),
+      onRemoved: event(on, 'tabRemoved'),
     },
     windows: {
       create: async (o) => {
@@ -131,7 +156,7 @@ test('the worker loads as in Chrome: every listener is there (a filter on one wo
   // Chrome throws "This event does not support filters" for tabs.onUpdated's second argument; at the top of the service
   // worker that left Ukai with no background at all: Send stayed pressed, the mining box never came
   const bg = loadBackground();
-  for (const k of ['message', 'alarm', 'updated', 'removed', 'startup']) assert.strictEqual(typeof bg.on[k], 'function', k);
+  for (const k of ['message', 'alarm', 'updated', 'removed', 'tabRemoved', 'startup']) assert.strictEqual(typeof bg.on[k], 'function', k);
 });
 
 test('an address change on any other site wakes no look', async () => {
@@ -152,7 +177,9 @@ test('a Chrome call that never answers under the lock: the press and Record now 
   await settle();
   const within = (p) => Promise.race([p, new Promise((res) => setTimeout(() => res('hung'), 2000))]);
   assert.deepStrictEqual(await within(bg.send({ type: 'startBatch', tabId: 50, streamId: 's', token: 'T', jobs: [JOB], windowId: 90 })), { ok: true });
-  const r = await within(bg.send({ type: 'openOwn', url: JOB.url }));
+  bg.offscreen.state = 'idle';
+  bg.tabs.push(HIS());
+  const r = await within(bg.send(RECORD_NOW));
   assert.notStrictEqual(r, 'hung', 'Record now waited on the lock for good');
 });
 
@@ -245,25 +272,25 @@ test('his tab becomes a player while the window is being opened: the look runs a
   assert.ok(bg.did.some((d) => d[0] === 'windows.remove' && d[1] === 90), JSON.stringify(bg.did));
 });
 
-test('Record now while the window waits for the press: that window gives way (no miss) and Record now\'s opens', async () => {
-  const bg = loadBackground({ local: { token: 'T', autoRecord: true } });
+test('Record now while Record by itself\'s window waits for the press: that window gives way (no miss), the run starts in his tab', async () => {
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true }, tabs: [HIS()] });
   bg.on.alarm({ name: 'flush' });
   await settle();
-  const r = await bg.send({ type: 'openOwn', url: JOB.url });
+  const r = await bg.send(RECORD_NOW);
   assert.ok(r.ok);
   assert.ok(bg.did.some((d) => d[0] === 'windows.remove' && d[1] === 90));
   assert.strictEqual(bg.chrome.storage.session.o.auto, undefined);
   await bg.on.removed(90);
   assert.strictEqual(bg.chrome.storage.local.o.autoBackoff, undefined);
-  assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 2);
+  assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 1, 'no window for Record now');
 });
 
 test('he put a tab of his own into Ukai\'s waiting window: only Ukai\'s tab goes', async () => {
   const bg = loadBackground({ local: { token: 'T', autoRecord: true } });
   bg.on.alarm({ name: 'flush' });
   await settle();
-  bg.tabs.push({ id: 61, url: 'https://example.org/', windowId: 90 });
-  await bg.send({ type: 'openOwn', url: JOB.url });
+  bg.tabs.push({ id: 61, url: 'https://example.org/', windowId: 90 }, HIS());
+  await bg.send(RECORD_NOW);
   assert.ok(bg.did.some((d) => d[0] === 'tabs.remove' && d[1] === 50));
   assert.ok(!bg.did.some((d) => d[0] === 'windows.remove' && d[1] === 90));
 });
@@ -272,42 +299,43 @@ test('the start of the recording takes the notice away (never in a clip)', async
   const bg = loadBackground({ local: { token: 'T', autoRecord: true } });
   bg.on.alarm({ name: 'flush' });
   await settle();
-  await bg.send({ type: 'ownReady', tabId: 50, windowId: 90 });
+  await bg.send({ type: 'captureLive', tabId: 50, windowId: 90 });
   assert.ok(bg.did.some((d) => d[0] === 'tabs.sendMessage' && d[1] === 50 && d[2].type === 'notice' && d[2].text === null));
 });
 
 test('Surasura slow to list its jobs: Record now does not wait for it, and the look then opens no second window', async () => {
   let answer;
-  const bg = loadBackground({ local: { token: 'T', autoRecord: true }, slowJobs: new Promise((r) => { answer = r; }) });
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true }, tabs: [HIS()], slowJobs: new Promise((r) => { answer = r; }) });
   bg.on.alarm({ name: 'flush' });
   await settle(); // the look is waiting on GET /v1/jobs
   assert.ok(bg.calls.some((u) => u.endsWith('/v1/jobs')));
-  const r = await Promise.race([bg.send({ type: 'openOwn', url: JOB.url }), new Promise((res) => setTimeout(() => res('hung'), 500))]);
+  const r = await Promise.race([bg.send(RECORD_NOW), new Promise((res) => setTimeout(() => res('hung'), 500))]);
   assert.notStrictEqual(r, 'hung', 'Record now waited on Surasura');
   assert.ok(r.ok);
   answer();
   await settle();
-  assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 1, 'a second window of Ukai\'s');
+  assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 0, 'a window of Ukai\'s beside Record now\'s run');
   assert.strictEqual(bg.chrome.storage.session.o.auto, undefined);
 });
 
-test('Surasura answers while Record now\'s window is still being made: the look reads busy and opens none', async () => {
-  let answer, made;
+test('Surasura answers while Record now\'s run is still starting: the look reads busy and opens no window', async () => {
+  let answer, started;
   const bg = loadBackground({
     local: { token: 'T', autoRecord: true },
+    tabs: [HIS()],
     slowJobs: new Promise((r) => { answer = r; }),
-    slowCreate: new Promise((r) => { made = r; }),
+    slowStart: new Promise((r) => { started = r; }),
   });
   bg.on.alarm({ name: 'flush' });
   await settle(); // the look waits on GET /v1/jobs
-  const pending = bg.send({ type: 'openOwn', url: JOB.url }); // Record now: its window is being made
+  const pending = bg.send(RECORD_NOW); // Record now: the recorder is starting
   await settle();
-  answer(); // Surasura answers now: no window of Ukai's exists yet
+  answer(); // Surasura answers now: the recorder does not say running yet
   await settle();
-  made();
+  started();
   assert.ok((await pending).ok);
   await settle();
-  assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 1, 'a second window of Ukai\'s');
+  assert.strictEqual(bg.did.filter((d) => d[0] === 'windows.create').length, 0, 'a window of Ukai\'s beside Record now\'s run');
 });
 
 test('the popup\'s status is answered while a queued subtitle\'s post hangs (never read as a dead background)', async () => {
@@ -322,53 +350,17 @@ test('the popup\'s status is answered while a queued subtitle\'s post hangs (nev
   assert.strictEqual(bg.calls.filter((u) => u.endsWith('/v1/online-subtitle')).length, 1);
 });
 
-// ---- Record now's one click (UKAI-AUTO-2) ----
-
-test('Record now: its window waits for the one click (armed, on the job pressed for) and its page says only what to click', async () => {
-  const bg = loadBackground({ local: { token: 'T' } });
-  const r = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
-  assert.ok(r.ok);
-  assert.deepStrictEqual(plain(bg.chrome.storage.session.o.armed), { tabId: r.tabId, windowId: r.windowId, job: 2 });
-  const made = bg.did.find((d) => d[0] === 'windows.create');
-  assert.notStrictEqual(made[1].focused, false, 'his press: the window comes to the front for the click');
-  await settle();
-  const notice = bg.did.find((d) => d[0] === 'tabs.sendMessage' && d[2].type === 'notice');
-  assert.ok(notice && notice[1] === r.tabId && /Click the Ukai icon/.test(notice[2].text), JSON.stringify(notice));
-});
-
-test('Record now: the click starts the run and the window is no longer armed; closing an armed window forgets it', async () => {
-  const bg = loadBackground({ local: { token: 'T' } });
-  const r = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
-  const s = await bg.send({ type: 'startBatch', tabId: r.tabId, streamId: 's', token: 'T', jobs: [JOB], windowId: r.windowId });
-  assert.deepStrictEqual(s, { ok: true });
-  await settle();
-  assert.strictEqual(bg.chrome.storage.session.o.armed, undefined);
-
-  const bg2 = loadBackground({ local: { token: 'T' } });
-  const r2 = await bg2.send({ type: 'openOwn', url: JOB.url, job: 2 });
-  await bg2.on.removed(r2.windowId);
-  await settle();
-  assert.strictEqual(bg2.chrome.storage.session.o.armed, undefined);
-});
-
-test('another window closing leaves Record now\'s armed window alone', async () => {
-  const bg = loadBackground({ local: { token: 'T' } });
-  const r = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
-  await bg.on.removed(r.windowId + 7);
-  await settle();
-  assert.ok(bg.chrome.storage.session.o.armed);
-});
-
 test('once the capture is live the quiet-until-ready wait never pauses (a pause after the walk\'s play: "play did not start")', async () => {
-  const bg = loadBackground({ local: { token: 'T' }, playerReady: true });
-  const r = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
-  await bg.send({ type: 'ownReady', tabId: r.tabId, windowId: r.windowId }); // the one click: the capture is live
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true }, playerReady: true });
+  // the one click lands as Record by itself's window is marked, before its quiet wait first asks the page
+  bg.chrome.action.setBadgeText = async (v) => { if (v.text) bg.send({ type: 'captureLive', tabId: 50, windowId: 90 }); };
+  bg.on.alarm({ name: 'flush' });
   await settle();
   assert.ok(!bg.did.some((d) => d[0] === 'tabs.sendMessage' && d[2].op === 'pause'), JSON.stringify(bg.did.filter((d) => d[0] === 'tabs.sendMessage')));
 
   // before any capture it still quiets Netflix's autoplay
-  const bg2 = loadBackground({ local: { token: 'T' }, playerReady: true });
-  await bg2.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  const bg2 = loadBackground({ local: { token: 'T', autoRecord: true }, playerReady: true });
+  bg2.on.alarm({ name: 'flush' });
   await settle();
   assert.ok(bg2.did.some((d) => d[0] === 'tabs.sendMessage' && d[2].op === 'pause'));
 });
@@ -395,15 +387,176 @@ test('Surasura says off: the minute\'s look opens nothing though Ukai\'s box is 
 });
 
 test('the capture goes live while the quiet wait asks the page for its state: no pause follows', async () => {
-  const bg = loadBackground({ local: { token: 'T' }, playerReady: true });
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true }, playerReady: true });
   const real = bg.chrome.tabs.sendMessage;
-  let tab = null;
   bg.chrome.tabs.sendMessage = async (id, m) => {
     // the one click lands while the page answers the state question
-    if (m.op === 'state' && tab !== null) await bg.send({ type: 'ownReady', tabId: tab.tabId, windowId: tab.windowId });
+    if (m.op === 'state') await bg.send({ type: 'captureLive', tabId: 50, windowId: 90 });
     return real(id, m);
   };
-  tab = await bg.send({ type: 'openOwn', url: JOB.url, job: 2 });
+  bg.on.alarm({ name: 'flush' });
   await settle();
   assert.ok(!bg.did.some((d) => d[0] === 'tabs.sendMessage' && d[2].op === 'pause'));
+});
+
+// ---- Record now and the season walk in the tab he pressed in (UKAI-AUTO-3) ----
+
+const lent = (bg) => plain(bg.chrome.storage.session.o.lent);
+const stops = (bg) => bg.offscreen.got.filter((m) => m.type === 'stop');
+// the run opens its first episode in his tab, as the walk does: navigate, then the opening is over
+async function opensEpisode(bg) {
+  assert.deepStrictEqual(await bg.send({ type: 'navigate', tabId: 7, url: JOB.url }), { ok: true });
+  await settle();
+  assert.deepStrictEqual(await bg.send({ type: 'settled', tabId: 7, ok: true }), { ok: true });
+}
+
+test('Record now: one message, no window; the run starts at once in the tab he pressed in, which is noted to bring him back', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  assert.deepStrictEqual(await bg.send(RECORD_NOW), { ok: true });
+  assert.ok(!bg.did.some((d) => d[0] === 'windows.create'), 'a window opened');
+  const start = bg.offscreen.got.find((m) => m.type === 'start');
+  assert.deepStrictEqual([start.tabId, start.streamId, start.here, start.jobs.map((j) => j.job)], [7, 'sid', true, [2]]);
+  assert.deepStrictEqual(lent(bg), { tabId: 7, windowId: 1, home: 'https://www.netflix.com/browse', muted: false, ids: ['81000002'] });
+  assert.ok(!bg.did.some((d) => d[0] === 'tabs.update'), 'his tab was changed before the recorder took it');
+});
+
+test('Record now on a tab that is not Netflix or Disney+ (his mail, say): refused, nothing started, the tab untouched', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS({ url: 'https://mail.example.org/inbox' })] });
+  const r = await bg.send(RECORD_NOW);
+  assert.strictEqual(r.ok, false);
+  assert.match(r.why, /Netflix or Disney\+ tab/);
+  assert.strictEqual(bg.offscreen.got.filter((m) => m.type === 'start').length, 0);
+  assert.strictEqual(lent(bg), undefined);
+});
+
+test('Record now while a run is on, or the recorder says no: refused, and his tab is not kept', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  bg.offscreen.state = 'running';
+  assert.match((await bg.send(RECORD_NOW)).why, /already recording/);
+  assert.strictEqual(lent(bg), undefined);
+  const bg2 = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  bg2.chrome.runtime.sendMessage = async (m) => (m.type === 'start' ? { ok: false, why: 'already running' } : { ok: true });
+  assert.deepStrictEqual(await bg2.send(RECORD_NOW), { ok: false, why: 'already running' });
+  assert.strictEqual(lent(bg2), undefined);
+});
+
+test('the run ends: his tab goes back to the address he pressed on, and only then gets its sound back as he had it', async () => {
+  for (const muted of [false, true]) {
+    const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS({ mutedInfo: { muted } })] });
+    await bg.send(RECORD_NOW);
+    await opensEpisode(bg);
+    assert.strictEqual(bg.tabs[0].url, JOB.url);
+    bg.did.length = 0;
+    assert.deepStrictEqual(await bg.send({ type: 'runEnded', tabId: 7 }), { ok: true });
+    const ups = bg.did.filter((d) => d[0] === 'tabs.update').map((d) => d[2]);
+    assert.deepStrictEqual(ups, [{ url: 'https://www.netflix.com/browse' }, { muted }]);
+    assert.strictEqual(lent(bg), undefined);
+    assert.strictEqual(stops(bg).length, 0, 'his own address change? no: Ukai\'s');
+  }
+});
+
+test('pressed on an episode page: back on it, its player paused before its sound comes back', async () => {
+  const home = 'https://www.netflix.com/watch/80000001?trackId=1';
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS({ url: home })], playerReady: true });
+  await bg.send(Object.assign({}, RECORD_NOW));
+  await opensEpisode(bg);
+  bg.did.length = 0;
+  await bg.send({ type: 'runEnded', tabId: 7 });
+  const order = bg.did.filter((d) => d[0] === 'tabs.update' || (d[0] === 'tabs.sendMessage' && d[2].op === 'pause'));
+  assert.deepStrictEqual(order.map((d) => (d[0] === 'tabs.update' ? Object.keys(d[2])[0] : 'pause')), ['url', 'pause', 'muted']);
+});
+
+test('he goes elsewhere in that tab: the run stops with plain words, and he is never pulled back', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  await opensEpisode(bg);
+  bg.tabs[0].url = 'https://www.netflix.com/title/80000009';
+  bg.on.updated(7, { url: bg.tabs[0].url });
+  await settle();
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)']);
+  assert.strictEqual(lent(bg).left, true);
+  // the walk can no longer drive it
+  assert.strictEqual((await bg.send({ type: 'page', tabId: 7, op: 'play' })).ok, false);
+  bg.did.length = 0;
+  await bg.send({ type: 'runEnded', tabId: 7 });
+  assert.deepStrictEqual(bg.did.filter((d) => d[0] === 'tabs.update').map((d) => d[2]), [{ muted: false }], 'pulled back to where he pressed');
+});
+
+test('his tab moving between the run\'s own episodes, or the site redirecting while one opens, is not his', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()], jobs: [JOB] });
+  await bg.send(RECORD_NOW);
+  // opening: Ukai's navigation, and a redirect of the site's before the walk says the opening is over
+  await bg.send({ type: 'navigate', tabId: 7, url: JOB.url });
+  await settle();
+  bg.on.updated(7, { url: 'https://www.netflix.com/browse?redirected=1' });
+  await settle();
+  assert.strictEqual(stops(bg).length, 0, 'a redirect while opening read as his');
+  await bg.send({ type: 'settled', tabId: 7, ok: true });
+  bg.on.updated(7, { url: JOB.url + '?trackId=155' }); // the site adds to the episode's address
+  await settle();
+  assert.strictEqual(stops(bg).length, 0);
+});
+
+test('an episode that did not open and his tab is off Netflix now: his move, the run stops; still on Netflix: the walk goes on', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  await bg.send({ type: 'navigate', tabId: 7, url: JOB.url });
+  bg.tabs[0].url = 'https://www.netflix.com/browse'; // a page that would not open (removed, another region)
+  await bg.send({ type: 'settled', tabId: 7, ok: false });
+  await settle();
+  assert.strictEqual(stops(bg).length, 0);
+  await bg.send({ type: 'navigate', tabId: 7, url: JOB.url });
+  bg.tabs[0].url = 'https://news.example.org/'; // he went elsewhere while it opened
+  await bg.send({ type: 'settled', tabId: 7, ok: false });
+  await settle();
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)']);
+});
+
+test('he closes that tab: the run stops ("the tab was closed"); another tab closing changes nothing', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS(), { id: 8, windowId: 1, url: 'https://example.org/' }] });
+  await bg.send(RECORD_NOW);
+  bg.on.tabRemoved(8, {});
+  await settle();
+  assert.strictEqual(stops(bg).length, 0);
+  bg.tabs.splice(0, 1);
+  bg.on.tabRemoved(7, { isWindowClosing: false });
+  await settle();
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (the tab was closed)']);
+  await bg.send({ type: 'runEnded', tabId: 7 });
+  assert.strictEqual(lent(bg), undefined);
+});
+
+test('the season walk: one message, it starts at once in his tab with its episodes, and the same way back', async () => {
+  const eps = [{ id: 81000011, seq: 1, title: 'E1' }, { id: 81000012, seq: 2, title: 'E2' }];
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS({ url: 'https://www.netflix.com/watch/81000011' })] });
+  const r = await bg.send({ type: 'startHere', kind: 'season', tabId: 7, streamId: 'sid', token: 'T', episodes: eps, language: 'ja' });
+  assert.deepStrictEqual(r, { ok: true });
+  const start = bg.offscreen.got.find((m) => m.type === 'startSeason');
+  assert.deepStrictEqual([start.tabId, start.streamId, start.language, start.episodes.length], [7, 'sid', 'ja', 2]);
+  assert.deepStrictEqual(lent(bg).ids, ['81000011', '81000012']);
+  assert.ok(!bg.did.some((d) => d[0] === 'windows.create'));
+  // a walk's own episode is not his move; the browse page is
+  bg.on.updated(7, { url: 'https://www.netflix.com/watch/81000012' });
+  await settle();
+  assert.strictEqual(stops(bg).length, 0);
+  bg.on.updated(7, { url: 'https://www.netflix.com/browse' });
+  await settle();
+  assert.strictEqual(stops(bg).length, 1);
+});
+
+test('an episode that will not open is counted across runs, by job; a good open forgets it', async () => {
+  const bg = loadBackground({ local: { token: 'T' } });
+  assert.deepStrictEqual(await bg.send({ type: 'openFailed', job: 2 }), { count: 1 });
+  assert.deepStrictEqual(await bg.send({ type: 'openFailed', job: 3 }), { count: 1 });
+  assert.deepStrictEqual(await bg.send({ type: 'openFailed', job: 2 }), { count: 2 });
+  await bg.send({ type: 'openOk', job: 2 });
+  assert.deepStrictEqual(plain(bg.chrome.storage.local.o.openFails), { 3: 1 });
+});
+
+test('Record by itself\'s run ends: its own window closes (one recorder end for both)', async () => {
+  const bg = loadBackground({ local: { token: 'T', autoRecord: true } });
+  bg.on.alarm({ name: 'flush' });
+  await settle();
+  await bg.send({ type: 'runEnded', tabId: 50 });
+  assert.ok(bg.did.some((d) => d[0] === 'windows.remove' && d[1] === 90));
 });

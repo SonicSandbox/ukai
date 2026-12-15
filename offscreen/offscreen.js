@@ -1,23 +1,46 @@
 // Offscreen document: lives while a batch runs, so closing the popup does not end the recording.
-// Records the tab's picture + sound (tabCapture stream) one clip per line and posts it to Surasura.
+// Records the tab's picture + sound (tabCapture stream) one clip per line and posts it to Surasura. One recorder for
+// both: Record now's run in the tab he pressed in (`here`), Record by itself's in Ukai's own window. The background
+// does what differs at the start (captureLive) and the end (runEnded: his tab goes back, Ukai's window closes).
 const D = self.SurasuraDelivery;
 const W = self.SurasuraWalk;
 const log = (...a) => globalThis.UKAI_DEBUG && console.log('[surasura]', ...a);
 
 let status = { state: 'idle' };
 let stopFlag = false;
+let stopWhy = null; // the words a Stop gives the lines it leaves (the background's: he left or closed the tab)
 
 const relay = (msg) => chrome.runtime.sendMessage(Object.assign({ to: 'background' }, msg));
 
+// The tab's capture: its picture and sound, which then no longer reach the speakers. Held for a whole run, it also keeps
+// the page visible to itself while he works in other tabs or windows or minimizes them (PROBE.md 2a, 2c).
+const capture = (streamId) => navigator.mediaDevices.getUserMedia({
+  audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
+  video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxWidth: 1280, maxHeight: 720, maxFrameRate: 30 } },
+});
+
+// the capture is live: the tab may sound (only into the capture); the capture ending by itself (the tab closed): the tab
+// is muted again at once
+async function holding(m, stream) {
+  stream.getTracks().forEach((t) => { t.onended = () => relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {}); });
+  await relay({ type: 'captureLive', tabId: m.tabId, windowId: m.windowId });
+}
+
+// the run is over: the tab muted first (once the tracks stop its sound would come back to the speakers), then let go
+async function release(m, stream) {
+  await relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {});
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  relay({ type: 'runEnded', tabId: m.tabId }).catch(() => {});
+}
+
 async function startBatch(m) {
   stopFlag = false;
-  status = { state: 'running', message: 'Starting…' };
+  stopWhy = null;
+  const here = !!m.here;
+  status = { state: 'running', here, message: 'Starting…' };
   let stream, ctx;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: m.streamId } },
-      video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: m.streamId, maxWidth: 1280, maxHeight: 720, maxFrameRate: 30 } },
-    });
+    stream = await capture(m.streamId);
     // Silent by design: tabCapture takes the tab's sound away from the speakers and nothing plays it back.
     ctx = new AudioContext();
 
@@ -69,10 +92,7 @@ async function startBatch(m) {
         });
       },
     };
-    // the capture ending on its own (the window or tab closed, the capture stopped): mute the tab again at once
-    if (m.windowId) stream.getTracks().forEach((t) => { t.onended = () => relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {}); });
-    // the capture is live: un-mute the window's tab (the capture keeps its sound from the speakers) and make the window small
-    if (m.windowId) await relay({ type: 'ownReady', tabId: m.tabId, windowId: m.windowId });
+    await holding(m, stream);
     const page = async (op, args) => {
       const r = await relay({ type: 'page', tabId: m.tabId, op, args });
       if (!r || r.error) throw new Error((r && r.error) || 'no answer from the page');
@@ -82,8 +102,10 @@ async function startBatch(m) {
       now: () => Date.now(),
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       shouldStop: () => stopFlag,
-      onProgress: (p) => { status = { state: 'running', progress: p }; log('progress', JSON.stringify(p)); },
+      stopWhy: () => stopWhy,
+      onProgress: (p) => { status = { state: 'running', here, progress: p }; log('progress', JSON.stringify(p)); },
       navigate: (url) => relay({ type: 'navigate', tabId: m.tabId, url }),
+      settled: (ok) => relay({ type: 'settled', tabId: m.tabId, ok }),
       streamAlive: () => stream.getVideoTracks().some((t) => t.readyState === 'live'),
       player: {
         seek: (t) => page('seek', { t }), play: () => page('play'), pause: () => page('pause'), playVideo: () => page('playVideo'),
@@ -93,42 +115,45 @@ async function startBatch(m) {
       recorder,
       api: {
         postClip: (job, n, blob, s, e) => D.postClip(m.token, job.job, n, blob, s, e, fetch, undefined, () => stopFlag),
-        postDone: (job, failed) => D.postDone(m.token, job.job, failed, fetch, undefined, () => stopFlag, job.rev),
+        postDone: (job, failed) => D.postDone(m.token, job.job, failed, fetch, undefined, () => false, job.rev),
+        openFailed: async (job) => ((await relay({ type: 'openFailed', job: job.job })) || {}).count || 0,
+        opened: (job) => relay({ type: 'openOk', job: job.job }),
       },
     };
     const r = await W.runBatch(m.jobs, env);
     log('batch finished:', JSON.stringify(r));
-    status = { state: 'finished', at: Date.now(), result: r };
+    status = { state: 'finished', at: Date.now(), result: Object.assign(r, stopWhy ? { why: stopWhy } : {}) };
   } catch (e) {
     log('batch failed:', e);
     status = { state: 'finished', at: Date.now(), result: { status: 'error', message: String((e && e.message) || e), results: [] } };
   } finally {
-    // mute first: once the tracks stop, the tab's sound would come back to the speakers
-    if (m.windowId) await relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {});
-    if (stream) stream.getTracks().forEach((t) => t.stop());
     if (ctx) ctx.close();
-    if (m.windowId) relay({ type: 'closeWindow', windowId: m.windowId });
+    await release(m, stream);
   }
 }
 
-// EXPERIMENTAL: send a whole Netflix season (see src/season.js). Needs no capture, only the tab.
+// EXPERIMENTAL: send a whole Netflix season (see src/season.js) in the tab he pressed in. Records nothing: the capture
+// is held only so the tab stays silent and keeps playing while he is elsewhere.
 async function startSeason(m) {
   stopFlag = false;
-  status = { state: 'running', progress: { kind: 'season', i: 0, n: m.episodes.length, title: '', done: 0 } };
+  stopWhy = null;
+  status = { state: 'running', here: true, progress: { kind: 'season', i: 0, n: m.episodes.length, title: '', done: 0 } };
+  let stream = null;
   const ask = async (msg) => {
     const r = await relay({ type: 'content', tabId: m.tabId, msg });
     if (!r || r.error) throw new Error((r && r.error) || 'no answer from the page');
     return r;
   };
   const page = async (op, args) => (await ask({ type: 'player', op, args })).result;
-  const hi = await D.hello(fetch); // artwork only when Surasura says its cover download is on
+  const hi = await D.hello(fetch).catch(() => null); // artwork only when Surasura says its cover download is on
   const covers = !!(hi && hi.covers === true);
   const env = {
     now: () => Date.now(),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     shouldStop: () => stopFlag,
-    onProgress: (p) => { status = { state: 'running', progress: p }; },
+    onProgress: (p) => { status = { state: 'running', here: true, progress: p }; },
     navigate: (url) => relay({ type: 'navigate', tabId: m.tabId, url }),
+    settled: (ok) => relay({ type: 'settled', tabId: m.tabId, ok }),
     tabAlive: async () => ((await relay({ type: 'tabAlive', tabId: m.tabId })) || {}).alive !== false,
     getState: () => ask({ type: 'getState' }),
     getCues: (key) => ask({ type: 'getCues', key }),
@@ -141,13 +166,15 @@ async function startSeason(m) {
     post: (payload) => D.post(payload, m.token, fetch),
   };
   try {
+    stream = await capture(m.streamId);
+    await holding(m, stream);
     const r = await self.SurasuraSeason.walkSeason({ episodes: m.episodes, language: m.language }, env);
     log('season finished:', JSON.stringify(r));
-    status = { state: 'finished', at: Date.now(), result: { kind: 'season', status: r.status, results: r.results, message: r.message } };
+    status = { state: 'finished', at: Date.now(), result: { kind: 'season', status: r.status, results: r.results, message: r.message || stopWhy || undefined } };
   } catch (e) {
     status = { state: 'finished', at: Date.now(), result: { kind: 'season', status: 'error', message: String((e && e.message) || e), results: [] } };
   } finally {
-    if (m.windowId) relay({ type: 'closeWindow', windowId: m.windowId });
+    await release(m, stream);
   }
 }
 
@@ -165,7 +192,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
     relay({ type: 'tabAlive', tabId: m.tabId }).then((a) => {
       if (!a || a.alive !== true) { // only a yes: an error reply (no `alive`) is no
         status = was;
-        reply({ ok: false, why: (a && a.why) || 'This is not a tab Ukai opened. Ukai records only in its own window.' });
+        reply({ ok: false, why: (a && a.why) || 'Ukai records only in the tab you pressed Record now in, or in its own window.' });
         return;
       }
       startBatch(m);
@@ -173,6 +200,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
     }, (e) => { status = was; reply({ ok: false, why: String((e && e.message) || e) }); });
     return true; // async reply
   } else if (m.type === 'stop') {
+    if (!stopFlag && m.why) stopWhy = String(m.why); // the first Stop's words
     stopFlag = true;
     reply({ ok: true });
   } else if (m.type === 'status') {
