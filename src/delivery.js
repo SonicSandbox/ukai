@@ -42,15 +42,19 @@
     return Promise.race([Promise.resolve(promise), late]).finally(() => clearTimeout(timer));
   }
 
-  // Surasura's say on Record by itself (hello's optional `auto_record`: true / false; null or missing = Ukai's own tick
-  // decides), kept in chrome.storage.local (`surasuraAuto`) so the minute's look and the options page read the last
-  // one heard, also after a browser restart. Only where chrome.storage is (not the offscreen document, not Node).
+  // Surasura's say on Ukai's options (CONTRACT.md § Surasura's say: hello's optional `auto_record` for Record by itself,
+  // `youtube_add` for Add YouTube videos I open; true / false, null or missing = Ukai's own box decides), each kept in
+  // chrome.storage.local (`surasuraAuto`, `surasuraYoutube`) so the background and the options page read the last one
+  // heard, also after a browser restart. Only where chrome.storage is (not the offscreen document, not Node).
+  const SAYS = { auto_record: 'surasuraAuto', youtube_add: 'surasuraYoutube' };
   async function keepAuto(j) {
     const c = root.chrome;
     const l = c && c.storage && c.storage.local;
     if (!l) return;
-    const v = typeof j.auto_record === 'boolean' ? j.auto_record : null;
-    try { if ((await l.get('surasuraAuto')).surasuraAuto !== v) await l.set({ surasuraAuto: v }); } catch (e) { /* best effort */ }
+    for (const [field, key] of Object.entries(SAYS)) {
+      const v = typeof j[field] === 'boolean' ? j[field] : null;
+      try { if ((await l.get(key))[key] !== v) await l.set({ [key]: v }); } catch (e) { /* best effort */ }
+    }
   }
 
   // Tries the kept port first, then 27631, 27632, ... 27635 in order, each for at most `ms`; the first 200 whose body
@@ -370,24 +374,50 @@
     }
   }
 
-  // -> {status:'ok', queued} | {status:'refused', why} (409) | badtoken | busy | offline | {status:'rejected', why}
-  async function postYoutube(token, urls, fetchFn) {
+  // -> {status:'ok', queued, removed?} | {status:'refused', why} (409) | badtoken | busy | offline | {status:'rejected', why}
+  // `auto`: Add YouTube videos I open's add (CONTRACT.md v5: one video's watch link; `removed` true when that video is
+  // in his Removed and nothing ran)
+  async function postYoutube(token, urls, fetchFn, auto) {
     const d = await door(fetchFn);
     if (!d) return { status: 'offline' };
+    const body = auto ? { schema: 1, urls, auto: true } : { schema: 1, urls };
     let r;
     try {
-      r = await fetchFn(d.url + '/v1/youtube', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1, urls }) });
+      r = await fetchFn(d.url + '/v1/youtube', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
     } catch (e) { await losePort(d.port); return { status: 'offline' }; }
     if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
     if (r.status === 503) return { status: 'busy' };
     let j = null;
     try { j = await r.json(); } catch (e) { /* ignore */ }
-    if (r.status === 200 && j && j.ok) return { status: 'ok', queued: j.queued };
+    if (r.status === 200 && j && j.ok) return Object.assign({ status: 'ok', queued: j.queued }, auto ? { removed: j.removed === true } : {});
     if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no' };
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube };
+  // The one report when he leaves a video Ukai added by itself (CONTRACT.md v5, POST /v1/youtube/watched):
+  // `report` {schema: 1, video, seconds, ended} -> {status: 'ok', removed, why} | busy (503: its transcript still coming,
+  // no library open) | offline | badtoken | {status: 'rejected', why} (a body it can't take, an older Surasura's 404)
+  async function postWatched(token, report, fetchFn) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
+    let r;
+    try {
+      r = await bounded(fetchFn(d.url + '/v1/youtube/watched', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify(report) }), STATS_MS, 'late');
+    } catch (e) {
+      if (e && e.message === 'late') return { status: 'busy' };
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
+    if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
+    if (r.status === 503) return { status: 'busy' };
+    let j = null;
+    try { j = await r.json(); } catch (e) { /* ignore */ }
+    if (r.status === 200 && j && j.ok) return { status: 'ok', removed: j.removed === true, why: j.why || null };
+    if (r.status >= 500) return { status: 'busy' };
+    return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
+  }
+
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, postWatched };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

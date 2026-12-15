@@ -12,23 +12,28 @@ el('forget').onclick = async () => {
   el('msg').replaceChildren(document.createTextNode('Disconnected here'), Q.mark('Surasura keeps its side until you press Forget Ukai there.'));
   show();
 };
-// Record by itself: Ukai's own tick (off unless ticked), unless Surasura's Settings say on or off (hello's auto_record,
-// kept as `surasuraAuto`): then the box shows Surasura's say and can't be changed here.
+// Record by itself and Add YouTube videos I open: Ukai's own tick (off unless ticked), unless Surasura's Settings say on
+// or off (hello's auto_record / youtube_add, kept as `surasuraAuto` / `surasuraYoutube`): then the box shows Surasura's
+// say and can't be changed here.
 const WHAT = 'When Surasura waits for clips, Ukai opens its own window, never while you watch a video. One click on Ukai\'s icon there records them all.';
-async function showAuto() {
-  const { autoRecord, surasuraAuto } = await chrome.storage.local.get(['autoRecord', 'surasuraAuto']);
-  const fromSurasura = typeof surasuraAuto === 'boolean';
-  el('autoRecord').checked = fromSurasura ? surasuraAuto : !!autoRecord; // as src/auto.js's on()
-  el('autoRecord').disabled = fromSurasura;
-  const parts = [document.createTextNode('🎬 Record by itself'), Q.mark(WHAT)];
+const YT_WHAT = 'A Japanese video you open on YouTube goes into Surasura with its transcript (after Surasura\'s YouTube risk OK). Left within 2 minutes: Surasura takes it out again (its rule: Settings, the Ukai row).';
+async function showSay(box, label, own, say, words, what) {
+  const l = await chrome.storage.local.get([own, say]);
+  const fromSurasura = typeof l[say] === 'boolean';
+  el(box).checked = fromSurasura ? l[say] : !!l[own]; // as src/auto.js's on()
+  el(box).disabled = fromSurasura;
+  const parts = [document.createTextNode(words), Q.mark(what)];
   if (fromSurasura) {
     const tag = Object.assign(document.createElement('span'), { className: 'tag', textContent: 'set in Surasura' });
     tag.dataset.hint = 'Change it in Surasura: Settings, the Ukai row.';
     tag.tabIndex = 0; // its line reachable by keyboard too
     parts.push(tag);
   }
-  el('autoLabel').replaceChildren(...parts);
+  el(label).replaceChildren(...parts);
 }
+const showAuto = () => showSay('autoRecord', 'autoLabel', 'autoRecord', 'surasuraAuto', '🎬 Record by itself', WHAT);
+const showYoutube = () => showSay('youtubeAdd', 'youtubeLabel', 'youtubeAdd', 'surasuraYoutube', '▶ Add YouTube videos I open', YT_WHAT);
+el('youtubeAdd').onchange = () => chrome.storage.local.set({ youtubeAdd: el('youtubeAdd').checked });
 // Ticking it again starts afresh: no back-off left from earlier windows.
 el('autoRecord').onchange = async () => {
   await chrome.storage.local.set({ autoRecord: el('autoRecord').checked });
@@ -45,6 +50,7 @@ chrome.storage.onChanged.addListener((ch) => {
   if ('badge' in ch) showBadge();
   if ('token' in ch) show(); // paired, or a 401 removed it
   if ('autoRecord' in ch || 'surasuraAuto' in ch) showAuto();
+  if ('youtubeAdd' in ch || 'surasuraYoutube' in ch) showYoutube();
 });
 // The run log (src/background.js runLog): what the last runs did, as plain lines, to paste to whoever helps
 const LOG_WHAT = 'What Ukai\'s last recordings did, step by step: each line\'s start, stop and reason, and each address change of the tab. Paste it to whoever helps. Episode ids and Netflix / Disney+ paths only; never your other sites.';
@@ -72,4 +78,5 @@ el('copyLog').onclick = async () => {
 show();
 showBadge();
 showAuto();
+showYoutube();
 self.SurasuraDelivery.hello(fetch).catch(() => null); // Surasura's say, fresh (the change above redraws the box)

@@ -13,6 +13,7 @@ Optional (since Ukai's *Record by itself*): `"auto_record": true | false | null`
 option for Ukai: `true` on, `false` off; `null` or a missing field leaves it to Ukai's own setting. Ukai keeps the last
 answer it heard (also over a browser restart), shows its box as "set in Surasura" while it is `true` / `false`, and
 starts its back-off afresh when it turns `true`. No new call: Ukai already asks `hello` every minute and on each popup.
+Since v5 also `"youtube_add"` the same way (§ *Surasura's say*, at the end).
 
 ## Pairing (replaces copying a token)
 `POST /v1/pair` (body `{"version": "<manifest version>"}`, no token) → `{"pair": "<id>", "code": "<4 digits>", "wait_s": 600}`;
@@ -135,3 +136,37 @@ is asked; nothing is generated or read anew for it.
   `young_more` the rest.
 - `cards`: the cards made from it (the row's ✓ count).
 → `401` · `404` no such route (a Surasura before v4: Ukai shows no line) · `503` busy or no library open.
+
+---
+
+# v5: YouTube videos he opens (draft)
+
+`hello` answers `"contract": 5`. With *Add YouTube videos I open* on (Ukai's own box, off by default, or Surasura's say:
+§ *Surasura's say*), a YouTube video a tab opens goes to Surasura by itself, and Ukai reports once how long he watched
+it. Only a video whose **audio** YouTube's own page data names Japanese: its auto-caption (speech recognition) track's
+language, or its default audio track's. Japanese subtitles alone never qualify; a stream live now never does. Read
+from the page's own player data in the tab: no request of Ukai's. Only when the open library is Japanese (`GET
+/v1/stats/youtube/<id>`'s `language`) and the video isn't in it already (its `in_library`).
+
+## POST /v1/youtube with `"auto": true`
+v3's call, one more field: `{"schema": 1, "urls": ["https://www.youtube.com/watch?v=<11>"], "auto": true}` — exactly
+one video's watch link (no `list`), else `400`. The same switch and risk tick as v3 (`409` past them), the same
+downloader run (no video is downloaded). Surasura marks what it adds as Ukai's own.
+→ `200 {"ok": true, "queued": 1}` · `200 {"ok": true, "queued": 0, "removed": true}` — the video is in Surasura's
+Removed (his Remove, or the short watch below): nothing runs; Put back is his way back · `409` · `400` · `401` · `503`.
+Ukai asks once per video: a `409` or `removed` is not asked again for a day; `503` / not answering: the next open asks.
+
+## POST /v1/youtube/watched
+`{"schema": 1, "video": "<11>", "seconds": <seconds he watched: playing, no ad>, "ended": true|false}` — once, when no
+tab shows a video Ukai added by itself any more. `ended`: he watched it to its end.
+→ `200 {"ok": true, "removed": true|false, "why": null | "<the reason it stays>"}`. Surasura's rule (its own setting,
+2 minutes by default, 0 = never): watched less than that, not to the end, and nothing of his on it since it came in
+(moved, ordered, pinned, marked, mined, linked to cards; a video he added himself is never touched) → to Removed
+(undoable). `ended` is Surasura's *watched to the end*.
+→ `503` busy: no library open, or the video's transcript is still coming — Ukai sends it again at its next minute's
+look, for a day at most · `400` a body it can't take · `401` · `404` (an older Surasura): Ukai lets the report go.
+
+## Surasura's say
+`hello`'s optional `auto_record` (Record by itself) and `youtube_add` (Add YouTube videos I open), each `true` on,
+`false` off, `null` or missing: Ukai's own box decides. Ukai keeps the last answer it heard for each (also over a
+browser restart) and shows that box as "set in Surasura" while it is `true` / `false`.
