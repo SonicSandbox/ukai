@@ -45,7 +45,7 @@ function load({ local = { token: 'T' }, session = {}, tabs = [{ id: 7, url: NF }
     if (!url.startsWith('http://127.0.0.1:27631/')) throw new Error('refused');
     if (url.endsWith('/v1/hello')) { const a = answer(url); if (a instanceof Error) throw a; return { ok: true, status: 200, json: async () => ({ app: 'surasura', contract: 4 }) }; }
     asked.push(url);
-    const a = answer(url);
+    const a = await answer(url); // (a promise: Surasura answering late)
     if (a instanceof Error) throw a;
     return { ok: a.status === 200, status: a.status, json: async () => a.body };
   };
@@ -117,4 +117,50 @@ test('the popup\'s line asks afresh through the background (one ask, the icon fr
   assert.strictEqual(bg.asked.length, 1);
   assert.ok(bg.chrome.storage.session.o.stats['netflix:81947281']);
   assert.deepStrictEqual(await bg.send({ type: 'stats', tabId: 7, url: 'https://www.netflix.com/browse', fresh: true }), { status: 'none' });
+});
+
+test('a tab that becomes Ukai\'s own window while its figures are asked keeps its ▶', async () => {
+  let release;
+  const bg = load({ answer: (url) => (url.includes('/v1/stats/') ? new Promise((r) => { release = r; }) : { status: 200, body: STATS }) });
+  bg.on.updated(7, { url: NF });
+  await settle();
+  await bg.chrome.storage.session.set({ own: { 7: 90 } }); // openOwnWindow saved it while the ask was out
+  release({ status: 200, body: STATS });
+  await settle();
+  assert.strictEqual(bg.badges[7], undefined);
+});
+
+test('a late answer for the video the tab left never marks the next one', async () => {
+  let release;
+  const bg = load({ answer: (url) => (url.includes('/v1/stats/') ? new Promise((r) => { release = r; }) : { status: 200, body: STATS }) });
+  bg.on.updated(7, { url: NF });
+  await settle();
+  bg.tabs[0].url = 'https://www.netflix.com/browse';
+  release({ status: 200, body: STATS });
+  await settle();
+  assert.strictEqual(bg.badges[7], undefined);
+});
+
+test('figures not current: no mark; Surasura too old for the line: asked once, then quiet', async () => {
+  const stale = load({ answer: () => ({ status: 200, body: Object.assign({}, STATS, { fresh: false, why: 'stale: x' }) }) });
+  stale.on.updated(7, { url: NF });
+  await settle();
+  assert.strictEqual(stale.badges[7].text, '');
+  const old = load({ answer: () => ({ status: 404, body: { ok: false } }) });
+  old.on.updated(7, { url: NF });
+  await settle();
+  old.on.alarm({ name: 'flush' });
+  old.on.updated(7, { status: 'complete' });
+  await settle();
+  assert.strictEqual(old.asked.length, 1);
+});
+
+test('a page load clears its mark: set again from the kept figures when it completes', async () => {
+  const bg = load();
+  bg.on.updated(7, { url: NF });
+  await settle();
+  bg.badges[7].text = ''; // Chrome's reset at the page's commit
+  bg.on.updated(7, { status: 'complete' });
+  await settle();
+  assert.deepStrictEqual([bg.badges[7].text, bg.asked.length], ['72%', 1]);
 });

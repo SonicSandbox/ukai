@@ -39,6 +39,10 @@ test('the line: the % in its band, N new and the cards; the ? lists the new word
   assert.strictEqual(S.parts(Object.assign({}, IN, { cards: 0 })).rest, '48 new');
   const stale = S.parts(Object.assign({}, IN, { new: null, new_words: [], new_more: 0, fresh: false, why: 'stale: x' }));
   assert.strictEqual(stale.rest, '— new · 🃏 12 cards');
+  // not current: no % (a dash, never the last figure as today's), no colour, and the line says only "In Surasura"
+  assert.deepStrictEqual([stale.pct, stale.band, stale.bare, stale.cards], ['—', 'plain', true, '🃏 12 cards']);
+  assert.deepStrictEqual(S.badge(Object.assign({}, IN, { fresh: false })), { text: '' });
+  assert.strictEqual(S.parts(IN).bare, false);
   assert.ok(stale.hint.startsWith('🆕 New: Generate in Surasura'));
   const none = S.parts(Object.assign({}, IN, { pct: null, band: 'plain', new: 0, new_words: [], new_more: 0, young_words: [] }));
   assert.deepStrictEqual([none.pct, none.hint], ['—', '🆕 New: none']);

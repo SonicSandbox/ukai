@@ -33,7 +33,8 @@
   // The figures -> the line's parts: {pct, band, rest, hint}. `pct` "72%" (or "—" with no figure), `rest` the words after
   // it, `hint` the ?'s words: the new words (the episode's most used first) and the young ones (cards still learned).
   function parts(s) {
-    const pct = s.pct == null ? '—' : s.pct + '%';
+    const counted = s.pct != null && s.fresh !== false; // (not current: a dash, never the last figure as today's)
+    const pct = counted ? s.pct + '%' : '—';
     const known = s.score === 'sentences' ? 'sentences known' : 'known';
     const bits = [`${s.new == null ? '—' : s.new} new`];
     if (s.cards > 0) bits.push(`🃏 ${s.cards} card${s.cards === 1 ? '' : 's'}`);
@@ -44,12 +45,14 @@
     }
     else lines.push('🆕 New: ' + (s.new_words.length ? list(s.new_words, s.new_more) : 'none'));
     if (s.young_words && s.young_words.length) lines.push('🌱 Young: ' + list(s.young_words, s.young_more));
-    return { pct, band: BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), hint: lines.join('\n') };
+    const cards = s.cards > 0 ? bits.slice(1).join(' · ') : '';
+    return { pct, band: counted && BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), hint: lines.join('\n'),
+      bare: !counted && s.new == null, cards }; // bare: nothing counted yet, the line says only that it's in Surasura
   }
 
   // The icon's mark: "72%" in its band's colour; nothing with no figure.
   function badge(s) {
-    if (!s || !s.in_library || s.pct == null) return { text: '' };
+    if (!s || !s.in_library || s.pct == null || s.fresh === false) return { text: '' };
     const band = BAND[s.band] ? s.band : 'plain';
     return { text: s.pct + '%', color: BAND[band], ink: BAND_INK[band] };
   }

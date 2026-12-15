@@ -46,18 +46,25 @@ async function showStats(sendFn) {
   p.className = 'line';
   if (!s.in_library) {
     p.classList.add('muted');
-    p.append('Not in Surasura');
+    const words = document.createElement('span');
+    words.append('Not in Surasura');
     if (statsSend) {
       const a = Object.assign(document.createElement('a'), { href: '#', textContent: 'Send' });
       a.onclick = (e) => { e.preventDefault(); statsSend(); };
-      p.append(' · ', a);
+      words.append(' · ', a);
     }
+    p.append(words);
   } else {
     const P = self.UkaiStats.parts(s);
     const ok = Object.assign(document.createElement('span'), { className: 'ok', textContent: '✓' });
     ok.dataset.hint = 'In Surasura';
-    const pct = Object.assign(document.createElement('b'), { className: 'band-' + P.band, textContent: P.pct });
-    p.append(ok, ' ', pct, ` ${P.known} · ${P.rest}`, Q.mark(P.hint));
+    const words = document.createElement('span'); // (one item of the line's flex row: its spaces kept)
+    if (P.bare) words.append(ok, ' In Surasura' + (P.cards ? ' · ' + P.cards : ''));
+    else {
+      const pct = Object.assign(document.createElement('b'), { className: 'band-' + P.band, textContent: P.pct });
+      words.append(ok, ' ', pct, ` ${P.known} · ${P.rest}`);
+    }
+    p.append(words, Q.mark(P.hint));
   }
   box.replaceChildren(p);
   box.hidden = false;
@@ -80,14 +87,17 @@ async function init() {
     setTimeout(queueLoop, 2000);
   })();
   if (await initYoutube()) return;
-  showStats(null); // (not awaited: the form never waits on Surasura's figures)
   try {
     st = await chrome.tabs.sendMessage(tab.id, { type: 'getState' });
   } catch (e) {
     st = null;
   }
   mining = await initMining(tab, st);
-  const none = (text, hint) => { $('none').hidden = false; $('none').replaceChildren(Q.line(text, hint, 'muted')); };
+  const none = (text, hint) => {
+    $('none').hidden = false;
+    $('none').replaceChildren(Q.line(text, hint, 'muted'));
+    showStats(null); // (not awaited: nothing here waits on Surasura's figures; no Send without a subtitle)
+  };
   if (!st) {
     const onSite = /:\/\/[^/]*(netflix\.com|disneyplus\.com)\//.test(tab.url || '');
     if (!onSite) return none('▶ Open a Netflix or Disney+ episode', 'Start it with subtitles on, then open Ukai again.');
@@ -239,7 +249,7 @@ async function initYoutube() {
       }[r.status];
       if (r.status === 'badtoken') self.ukaiPair.need();
       say(...words);
-      if (r.status === 'ok') showStats();
+      if (r.status === 'ok') $('stats').hidden = true; // on its way: never "Not in Surasura · Send" meanwhile
       b.disabled = false;
     };
     box.appendChild(b);

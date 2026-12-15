@@ -429,7 +429,10 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         await badgeTab(m.tabId, m.url);
         return r;
       }
-      case 'startHere': return startHere(m);
+      case 'startHere': { // the run moves this tab from episode to episode: no one episode's % on it meanwhile
+        chrome.action.setBadgeText({ tabId: m.tabId, text: '' }).catch(() => {});
+        return startHere(m);
+      }
       case 'runEnded': await runEnded(m.tabId); return { ok: true };
       case 'openFailed': return { count: await openFailed(m.job) };
       case 'openOk': await openOk(m.job); return { ok: true };
@@ -469,7 +472,9 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
 // (src/stats.js). Asked when a tab moves to a video, at the popup's open and after a Send; kept per video for
 // S.TTL, so the minute's look asks again only once they are older. -> {status, stats?}: 'none' for a tab on no video.
 // Surasura not answering: the icon asks no more for a minute (the popup, `fresh`, always asks).
-let statsQuiet = 0;
+// Kept in chrome.storage.session (the worker stops between the minute's looks): not answering or busy, a minute; a
+// Surasura too old for the line, half an hour.
+const QUIET = { offline: 60000, busy: 60000, unsupported: 30 * 60000 };
 async function statsFor(url, fresh) {
   const v = url ? S.videoOf(url) : null;
   if (!v) return { status: 'none' };
@@ -480,10 +485,13 @@ async function statsFor(url, fresh) {
     const s = await S.kept(chrome.storage.session, v, now);
     if (s) return { status: 'ok', stats: s };
   }
-  if (!fresh && now < statsQuiet) return { status: 'offline' };
+  const quiet = await chrome.storage.session.get('statsQuiet').catch(() => ({}));
+  if (!fresh && quiet.statsQuiet && now < quiet.statsQuiet.until) return { status: quiet.statsQuiet.status };
   const r = await D.getStats(token, v.site, v.id, deps.fetch);
   if (r.status === 'ok') await S.keep(chrome.storage.session, v, r.stats, now);
-  statsQuiet = r.status === 'offline' ? now + 60000 : 0;
+  const until = QUIET[r.status];
+  await (until ? chrome.storage.session.set({ statsQuiet: { until: now + until, status: r.status } })
+    : chrome.storage.session.remove('statsQuiet')).catch(() => {});
   return r;
 }
 
@@ -493,11 +501,11 @@ async function badgeTab(tabId, url) {
   if (tabId == null || (await isOwn(tabId))) return;
   const on = S.badgeOn(await chrome.storage.local.get('badge'));
   const r = on ? await statsFor(url) : { status: 'off' };
-  if (r.status === 'ok') { // the tab moved on meanwhile: its own move sets its mark
-    const t = await chrome.tabs.get(tabId).catch(() => null);
-    const v = t && S.videoOf(t.url || '');
-    if (!v || S.keyOf(v) !== S.keyOf(S.videoOf(url))) return;
-  }
+  // the tab moved on meanwhile (its own move sets its mark), or became Ukai's own / a run's: left as it is
+  const t = await chrome.tabs.get(tabId).catch(() => null);
+  if (!t || (await isOwn(tabId))) return;
+  const was = S.videoOf(url || ''), now = S.videoOf(t.url || '');
+  if ((was && S.keyOf(was)) !== (now && S.keyOf(now))) return;
   const b = S.badge(r.stats);
   if (b.text) {
     await chrome.action.setBadgeBackgroundColor({ tabId, color: b.color }).catch(() => {});
@@ -528,6 +536,8 @@ chrome.tabs.onUpdated.addListener((id, info) => {
   if (info.url && H.isWatchUrl(info.url)) autoTick();
   if (info.url || info.status === 'loading') lentMoved(id, info.url).catch(() => {}); // no url: a site Ukai can't see
   if (info.url) badgeTab(id, info.url).catch(() => {});
+  // a page's load clears its tab's mark (an in-page move doesn't): set again from the kept figures
+  if (info.status === 'complete') chrome.tabs.get(id).then((t) => t.url && badgeTab(id, t.url)).catch(() => {});
 });
 chrome.tabs.onRemoved.addListener((id) => { leaveLent(id, 'stopped (the tab was closed)').catch(() => {}); });
 // Surasura's Settings turning Record by itself on (hello's `auto_record`, src/delivery.js) starts afresh, as ticking
