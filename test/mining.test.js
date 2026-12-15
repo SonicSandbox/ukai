@@ -125,7 +125,8 @@ test('the last run: one short line in the mining box, its reason behind the ?, a
   assert.strictEqual(row.className, 'result bad');
   const span = row.children[0];
   assert.strictEqual(words(span), '✓ 1 clip · 1 failed');
-  assert.strictEqual(hintOf(span), '1 × play did not start [t=10.7, readyState=4, page visible]');
+  // anything short of a clean run ends with where to get the run log (UKAI-AUTO-4)
+  assert.strictEqual(hintOf(span), '1 × play did not start [t=10.7, readyState=4, page visible]\nWhat happened, step by step: ⚙ → Copy run log.');
   const x = row.children[1];
   assert.strictEqual(x.textContent, '×');
   assert.strictEqual(x.attrs['aria-label'], 'Close');
@@ -152,7 +153,7 @@ test('a run that left lines waiting says how many, and why, behind its ?', async
   const span = b.box.children[0].children[0];
   // the stuck episode's failed line is among its 408 waiting ones, never counted twice; not a ✓ while lines wait
   assert.strictEqual(words(span), '⚠ 5 clips · 1 failed · 408 wait');
-  assert.match(hintOf(span), /^1 × seek failed\n408 lines still wait: the player would not play\. Record now tries again; clips already sent become cards once the episode is finished\.$/);
+  assert.match(hintOf(span), /^1 × seek failed\n408 lines still wait: the player would not play\. Record now tries again; clips already sent become cards once the episode is finished\.\nWhat happened, step by step: ⚙ → Copy run log\.$/);
   assert.ok(!/play did not start/.test(hintOf(span)), 'a stuck job\'s lines are not reported failed');
 });
 
@@ -174,10 +175,26 @@ test('stopped after some clips: cards from them now, the rest back with the next
   const b = await openBox({ tab: his, off, jobs: [] });
   const span = b.box.children[0].children[0];
   assert.strictEqual(words(span), '■ Stopped · 3 clips · 1 failed');
-  assert.match(hintOf(span), /^Stopped \(you left the tab\)\. Surasura makes cards from the clips now; the lines not recorded come back when you mine again\.\n1 × seek failed$/);
+  assert.match(hintOf(span), /^Stopped \(you left the tab\)\. Surasura makes cards from the clips now; the lines not recorded come back when you mine again\.\n1 × seek failed\nWhat happened, step by step: ⚙ → Copy run log\.$/);
   // stopped before any clip of the episode: nothing was closed, its lines still wait for Record now
   const b2 = await openBox({ tab: his, off: { state: 'finished', at: Date.now(), result: { status: 'stopped', results: [{ job: 14, status: 'stopped', recorded: 0, failed: [] }] } }, jobs: [] });
-  assert.match(hintOf(b2.box.children[0].children[0]), /^Lines not done still wait: press Record now to go on\.$/);
+  assert.match(hintOf(b2.box.children[0].children[0]), /^Lines not done still wait: press Record now to go on\.\nWhat happened, step by step: ⚙ → Copy run log\.$/);
+});
+
+test('the tab\'s recording ended by itself: the ? says so (not "the tab was closed"); a clean run has no run-log line', async () => {
+  const off = { state: 'finished', at: Date.now(), result: { status: 'stopped', why: 'stopped (the tab\'s recording ended by itself)', results: [
+    { job: 15, status: 'stopped', recorded: 1, failed: [], closed: 4 }] } };
+  const b = await openBox({ tab: his, off, jobs: [] });
+  assert.match(hintOf(b.box.children[0].children[0]), /^Stopped \(the tab's recording ended by itself\)\. Surasura makes cards/);
+  const ended = { state: 'finished', at: Date.now(), result: { status: 'ended', why: 'stopped (the tab\'s recording ended by itself)', results: [
+    { job: 15, status: 'ended', recorded: 0, failed: [] }] } };
+  const b2 = await openBox({ tab: his, off: ended, jobs: [] });
+  const h2 = hintOf(b2.box.children[0].children[0]);
+  assert.match(h2, /^Stopped \(the tab's recording ended by itself\)\. Lines not done/);
+  assert.ok(!/was closed/.test(h2), h2);
+  const clean = { state: 'finished', at: Date.now(), result: { status: 'done', results: [{ job: 15, status: 'done', recorded: 2, failed: [] }] } };
+  const b3 = await openBox({ tab: his, off: clean, jobs: [] });
+  assert.ok(!/Copy run log/.test(hintOf(b3.box.children[0].children[0]) || ''));
 });
 
 test('every ? is reachable by Tab and named by its line', async () => {

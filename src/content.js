@@ -182,4 +182,7 @@
   });
 
   log('content script ready on', location.hostname);
+  // a new page in this tab (this script runs once per page, top frame only): the background tells a page a run's walk
+  // opened from one it did not, in the tab a run is using (src/background.js docStarted)
+  try { chrome.runtime.sendMessage({ type: 'docStart', url: location.href }).catch(() => {}); } catch (e) { /* Ukai reloaded */ }
 })();

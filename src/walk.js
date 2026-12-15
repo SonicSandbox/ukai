@@ -12,7 +12,8 @@
 //              opened(job)? (its count goes)}
 //   (postClip / postDone -> 'abort' / false while env.shouldStop() count as a Stop)
 //   navigate(url), settled(ok)? (an episode's opening is over), streamAlive() -> bool, sleep(ms), now() -> ms,
-//   shouldStop() -> bool, stopWhy()? -> the words a Stop gives the lines it leaves ('stopped' when none), onProgress(p)
+//   shouldStop() -> bool, stopWhy()? -> the words a Stop gives the lines it leaves ('stopped' when none), onProgress(p),
+//   log(ev, data)?  (the run log: each line's start, stop and reason)
 // }
 (function (root) {
   const MAX_CLIP = 40 * 1024 * 1024;
@@ -28,7 +29,14 @@
   const CANT_OPEN = 'couldn\'t open the episode (tried ' + OPEN_TRIES + ' times)';
   // a failure worth a second try at the end of the job (the player's moods), not one a second try repeats (a black
   // picture, silence, a clip too large)
-  const TRANSIENT = /^(seek failed|play did not start|playback stalled|player blocked|timed out|error:)/;
+  const TRANSIENT = /^(seek failed|play did not start|playback stalled|player blocked|timed out|error:|the site moved on)/;
+  // the site playing another video in the tab by itself (Netflix's next episode at an episode's end) this often in one
+  // job: each time the walk takes the tab back to its episode; then its lines are left waiting
+  const MOVES = 5;
+  const MOVED = 'the site moved on to another video';
+  const say = (env, ev, data) => { if (env.log) { try { env.log(ev, data || {}); } catch (e) { /* never stops a run */ } } };
+  // the page shows this job's video: false only when its address says another one (no answer reads as yes)
+  const onJob = (s, job) => !(s && s.ok && s.url) || String(s.url).includes(job.video_id);
 
   async function waitFor(env, pred, timeoutMs, step) {
     const t0 = env.now();
@@ -108,6 +116,8 @@
         if (cur.t > last + 0.01) { last = cur.t; lastMove = env.now(); }
         else if (env.now() - lastMove > 6000) return { why: 'playback stalled' + blockerNote(cur) };
         if (!cur.ok || cur.blocker) return { why: 'player blocked' + blockerNote(cur) };
+        if (!onJob(cur, job)) return { why: MOVED };
+        if (env.streamAlive && !env.streamAlive()) throw END; // the capture ended mid-clip: nothing worth posting
         if (env.now() > deadline) return { why: 'timed out while recording' };
         await env.sleep(100);
         cur = await P.state();
@@ -135,13 +145,34 @@
   const postDoneSafe = (env, job, failed, quick) => Promise.resolve().then(() => env.api.postDone(job, failed, quick)).catch(() => false);
 
   async function tryLine(job, line, env) {
+    say(env, 'line', { job: job.job, n: line.n, start: line.start, end: line.end });
+    let r;
     try {
-      return await recordLine(job, line, env);
+      r = await recordLine(job, line, env);
     } catch (e) {
+      say(env, 'line-cut', { job: job.job, n: line.n, by: e === STOP ? 'stop' : e === ABORT ? 'surasura' : e === END ? 'capture ended' : 'error', why: e && e.message });
       if (e === STOP || e === ABORT || e === END) throw e;
-      return { why: 'error: ' + (e && e.message ? e.message : e) };
+      r = { why: 'error: ' + (e && e.message ? e.message : e) };
     }
+    say(env, r.ok ? 'clip' : 'line-failed', r.ok ? { job: job.job, n: line.n, gone: !!r.gone } : { job: job.job, n: line.n, why: r.why });
+    return r;
   }
+
+  // Before each line: the site may have moved the tab on to another video by itself (Netflix plays the next episode at
+  // an episode's end, the same page changing its address). The walk takes it back to its episode, MOVES times a job.
+  // -> null (on it), or a result to return / throw
+  async function backOnJob(job, env, st) {
+    const s = await env.player.state().catch(() => null);
+    if (onJob(s, job)) return null;
+    say(env, 'moved-on', { job: job.job, page: pathOf(s.url), moves: st.moves });
+    if (st.moves >= MOVES) return { stuck: MOVED };
+    st.moves++;
+    const o = await openJob(job, env, true);
+    if (o.fatal) return { end: true };
+    if (!o.ok) return { stuck: o.why };
+    return null;
+  }
+  const pathOf = (url) => { try { const u = new URL(String(url)); return u.hostname + u.pathname; } catch (e) { return '?'; } };
 
   // -> {status: 'done'|'stopped'|'aborted'|'ended'|'stuck', recorded, failed:[{n,why}], left?, why?, closed?}
   // A failed line never ends the job early: 3 in a row of the player's moods open the episode again (twice at most),
@@ -154,6 +185,13 @@
   async function walkJob(job, env, prog) {
     let failed = [];
     let recorded = 0, streak = 0, hard = 0, hardWhy = '', reopens = 0;
+    const st = { moves: 0 };
+    const back = async (i) => {
+      const b = await backOnJob(job, env, st);
+      if (!b) return null;
+      if (b.end) throw END;
+      return { status: 'stuck', recorded, failed, left: lines.length - i + failed.length, why: b.stuck };
+    };
     const got = new Set(); // the lines with a clip at Surasura (or dropped there: `gone`)
     const lines = job.lines;
     const progress = (i, again) => env.onProgress(Object.assign({}, prog, { line: i + 1, lines: lines.length, recorded, failed: failed.length }, again ? { again: true } : {}));
@@ -172,6 +210,8 @@
           reopens++;
           streak = 0;
         }
+        const moved = await back(i);
+        if (moved) return moved;
         progress(i);
         const r = await tryLine(job, lines[i], env);
         if (r.ok) { got.add(lines[i].n); if (!r.gone) recorded++; streak = 0; hard = 0; }
@@ -185,6 +225,8 @@
       for (let k = 0; k < again.length; k++) {
         if (env.shouldStop()) throw STOP;
         if (!env.streamAlive()) throw END;
+        const moved = await back(lines.length);
+        if (moved) return moved;
         progress(lines.length - 1, true);
         const r = await tryLine(job, lines.find((l) => l.n === again[k].n), env);
         if (r.ok) {
@@ -247,11 +289,13 @@
   // Put the episode back where it was when Ukai's window opened it (the learner's point, which Netflix resumed at), so
   // *Continue watching* is not left at the last recorded line: seek, play a moment so the site saves it, pause.
   // Best effort: never throws, and a Stop does not skip it.
-  async function goBack(env, was) {
+  async function goBack(env, was, job) {
     if (!was) return false;
     const P = env.player;
     const env2 = Object.assign({}, env, { shouldStop: () => false });
     try {
+      // the site moved on to another video meanwhile: never its point set to this episode's
+      if (job && !onJob(await P.state().catch(() => null), job)) return false;
       await P.pause();
       await P.seek(was.t);
       await waitFor(env2, async () => {
@@ -300,7 +344,9 @@
       if (j > 0 && !env.streamAlive()) return { status: 'ended', results }; // not 45 s of waiting and a failed post per episode
       env.onProgress(Object.assign({}, prog, { line: 0, lines: job.lines.length, recorded: 0, failed: 0, opening: true }));
       let o;
+      say(env, 'open', { job: job.job, video: job.video_id, lines: job.lines.length });
       try { o = await openJob(job, env); } catch (e) { if (e === STOP) return { status: 'stopped', results }; throw e; }
+      say(env, o.ok ? 'opened' : 'open-failed', o.ok ? { job: job.job } : { job: job.job, why: o.why });
       if (!o.ok) {
         if (o.fatal) return { status: 'needs-click', results, message: `${o.why}. Press Record now again to go on with "${job.title}".` };
         // the episode would not open (a profile or "still watching" screen, a slow player): its lines stay waiting for
@@ -312,9 +358,10 @@
       openedAny = true;
       if (env.api.opened) await Promise.resolve().then(() => env.api.opened(job)).catch(() => {});
       const r = await walkJob(job, env, prog);
-      if (r.status !== 'ended') await goBack(env, o.was);
+      if (r.status !== 'ended') await goBack(env, o.was, job);
+      say(env, 'job-end', { job: job.job, status: r.status, recorded: r.recorded, failed: r.failed.length, left: r.left || 0, why: r.why });
       results.push(Object.assign({ job: job.job, status: r.status, recorded: r.recorded, failed: r.failed }, r.left ? { left: r.left } : {},
-        r.closed ? { closed: r.closed } : {}));
+        r.closed ? { closed: r.closed } : {}, r.status === 'stuck' && r.why ? { why: r.why } : {}));
       if (r.status === 'stuck') continue; // its lines wait at Surasura; the next episode may play
       if (r.status !== 'done') return { status: r.status, results };
     }

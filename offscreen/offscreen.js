@@ -11,6 +11,9 @@ let stopFlag = false;
 let stopWhy = null; // the words a Stop gives the lines it leaves (the background's: he left or closed the tab)
 
 const relay = (msg) => chrome.runtime.sendMessage(Object.assign({ to: 'background' }, msg));
+// the run log (the background keeps it in chrome.storage.local; ⚙ → Copy run log): never awaited, never stops a run
+const runLog = (ev, data) => { relay({ type: 'runLog', src: 'rec', ev, data: data || {} }).catch(() => {}); };
+const trackState = (stream) => (stream ? stream.getTracks().map((t) => t.kind + ':' + t.readyState + (t.muted ? '/muted' : '')).join(' ') : 'none');
 
 // The tab's capture: its picture and sound, which then no longer reach the speakers. Held for a whole run, it also keeps
 // the page visible to itself while he works in other tabs or windows or minimizes them (PROBE.md 2a, 2c).
@@ -21,15 +24,27 @@ const capture = (streamId) => navigator.mediaDevices.getUserMedia({
 
 const until = (ms) => { const end = Date.now() + ms; return () => Date.now() > end; };
 
-// the capture is live: the tab may sound (only into the capture); the capture ending by itself (the tab closed): the tab
-// is muted again at once
+// the capture is live: the tab may sound (only into the capture). The capture ending by itself (the tab closed, Chrome
+// ended it): the tab is muted again at once and the run stops with those words, so the lines left are never reported
+// failed for another reason. (A track Ukai stops itself fires no 'ended'.) Its mute / unmute is only logged.
 async function holding(m, stream) {
-  stream.getTracks().forEach((t) => { t.onended = () => relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {}); });
+  stream.getTracks().forEach((t) => {
+    t.onended = () => {
+      runLog('capture-ended', { track: t.kind, tracks: trackState(stream) });
+      relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {});
+      if (!stopFlag && !stopWhy) stopWhy = 'stopped (the tab\'s recording ended by itself)';
+      stopFlag = true;
+    };
+    t.onmute = () => runLog('capture-muted', { track: t.kind });
+    t.onunmute = () => runLog('capture-unmuted', { track: t.kind });
+  });
   await relay({ type: 'captureLive', tabId: m.tabId });
+  runLog('capture-live', { tracks: trackState(stream) });
 }
 
 // the run is over: the tab muted first (once the tracks stop its sound would come back to the speakers), then let go
 async function release(m, stream) {
+  runLog('release', { tracks: trackState(stream) });
   await relay({ type: 'muteTab', tabId: m.tabId, on: true }).catch(() => {});
   if (stream) stream.getTracks().forEach((t) => t.stop());
   relay({ type: 'runEnded', tabId: m.tabId }).catch(() => {});
@@ -40,6 +55,7 @@ async function startBatch(m) {
   stopWhy = null;
   const here = !!m.here;
   status = { state: 'running', here, message: 'Starting…' };
+  runLog('run-start', { here, jobs: (m.jobs || []).map((j) => ({ job: j.job, video: j.video_id, lines: (j.lines || []).length })) });
   let stream, ctx;
   try {
     stream = await capture(m.streamId);
@@ -108,7 +124,9 @@ async function startBatch(m) {
       onProgress: (p) => { status = { state: 'running', here, progress: p }; log('progress', JSON.stringify(p)); },
       navigate: (url) => relay({ type: 'navigate', tabId: m.tabId, url }),
       settled: (ok) => relay({ type: 'settled', tabId: m.tabId, ok }),
-      streamAlive: () => stream.getVideoTracks().some((t) => t.readyState === 'live'),
+      // every track still live: a capture whose sound (or picture) ended records nothing worth a card
+      streamAlive: () => stream.getTracks().length > 0 && stream.getTracks().every((t) => t.readyState === 'live'),
+      log: (ev, data) => runLog(ev, Object.assign({ tracks: trackState(stream) }, data)),
       player: {
         seek: (t) => page('seek', { t }), play: () => page('play'), pause: () => page('pause'), playVideo: () => page('playVideo'),
         hideUi: () => page('hideUi'), showUi: () => page('showUi'),
@@ -125,9 +143,11 @@ async function startBatch(m) {
     };
     const r = await W.runBatch(m.jobs, env);
     log('batch finished:', JSON.stringify(r));
+    runLog('run-end', { status: r.status, why: stopWhy || undefined, tracks: trackState(stream) });
     status = { state: 'finished', at: Date.now(), result: Object.assign(r, stopWhy ? { why: stopWhy } : {}) };
   } catch (e) {
     log('batch failed:', e);
+    runLog('run-error', { error: String((e && e.message) || e) });
     status = { state: 'finished', at: Date.now(), result: { status: 'error', message: String((e && e.message) || e), results: [] } };
   } finally {
     if (ctx) ctx.close();
@@ -204,6 +224,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
     return true; // async reply
   } else if (m.type === 'stop') {
     if (!stopFlag && m.why) stopWhy = String(m.why); // the first Stop's words
+    if (status.state === 'running') runLog('stop', { why: m.why || 'Stop pressed', first: !stopFlag });
     stopFlag = true;
     reply({ ok: true });
   } else if (m.type === 'status') {

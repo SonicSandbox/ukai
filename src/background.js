@@ -18,6 +18,27 @@ function flushOnce() {
   return flushing;
 }
 
+// The run log (⚙ → Copy run log): what each run did, for the learner to hand back. Each line's start, stop and reason
+// (from the recorder, src/walk.js), the capture's state, and every address change of the tab a run uses with what Ukai
+// made of it. Kept in chrome.storage.local, the last LOG_MAX entries; written one at a time (one writer: this worker).
+// Addresses only as site + path, and none off Netflix / Disney+.
+const LOG_MAX = 600;
+let logChain = Promise.resolve();
+function runLog(src, ev, data) {
+  const e = Object.assign({ t: Date.now(), src, ev }, data || {});
+  logChain = logChain.then(async () => {
+    const { runLog: l } = await chrome.storage.local.get('runLog');
+    await chrome.storage.local.set({ runLog: (Array.isArray(l) ? l : []).concat([e]).slice(-LOG_MAX) });
+  }).catch(() => {});
+  return logChain;
+}
+// an address for the log: on the player sites its host and path, elsewhere only that it is elsewhere
+function where(url) {
+  if (!url) return '(no address: a site Ukai can\'t see)';
+  if (!onPlayerSite(url)) return '(off Netflix / Disney+)';
+  try { const u = new URL(url); return u.hostname + u.pathname; } catch (e) { return '?'; }
+}
+
 async function status() {
   const q = (await deps.storage.get('queue')) || [];
   return { queued: q.length, hasToken: !!(await deps.storage.get('token')) };
@@ -247,6 +268,7 @@ async function lend(tab, m) {
   const ids = (season ? (m.episodes || []).map((e) => e.id) : (m.jobs || []).map((j) => j.video_id)).map(String).filter(Boolean);
   return autoGiveWay(async () => {
     await chrome.storage.session.set({ lent: { tabId: tab.id, home: tab.url, muted: !!(tab.mutedInfo && tab.mutedInfo.muted), ids } });
+    runLog('bg', 'lent', { tab: tab.id, kind: season ? 'season' : 'record', home: where(tab.url), ids, version: chrome.runtime.getManifest().version });
     await ensureOffscreen();
     const fwd = season ? { episodes: m.episodes, language: m.language } : { jobs: m.jobs, here: true };
     const r = await chrome.runtime.sendMessage(Object.assign({ to: 'offscreen', type: season ? 'startSeason' : 'start', tabId: tab.id, streamId: m.streamId, token: m.token }, fwd)).catch((e) => ({ ok: false, why: String((e && e.message) || e) }));
@@ -272,21 +294,44 @@ async function leaveLent(tabId, why) {
   const lent = await getLent();
   if (!lent || lent.tabId !== tabId || lent.left) return;
   await chrome.storage.session.set({ lent: Object.assign({}, lent, { left: true }) });
+  runLog('bg', 'left', { tab: tabId, why });
   await chrome.runtime.sendMessage({ to: 'offscreen', type: 'stop', why }).catch(() => {});
 }
 
-// While the run opens an episode (Ukai's own navigation, until the walk says the opening is over) the address may change
-// by itself: the site's redirects, on the site. Any other change in his tab is his. Ukai has no `tabs` permission: on a
-// site it has no host permission for (his mail), Chrome gives no address at all, so a missing one is his move too.
+// He left the tab (`lentMoved`, on each address change Chrome reports): took it off Netflix / Disney+ (or out of Ukai's
+// sight: Ukai has no `tabs` permission, so on a site it has no host permission for Chrome gives no address at all), or to
+// a page of the site that is no episode (its logo, a title page, search). Not his:
+// - the walk's own openings (`opening`, until its `settled`) and the site's redirects meanwhile, on the site;
+// - a load with no new address on the sites (a reload, a frame);
+// - the run's own episodes (the site adds to the address, never drops the id);
+// - another episode of the site's by itself: Netflix plays the next one at an episode's end in the same page, only its
+//   address changing (UKAI-AUTO-4: this stopped a live run as "you left the tab"). The walk sees it and takes the tab
+//   back to its episode (src/walk.js backOnJob).
+// A new page loaded in the tab that the walk did not open (`docStart`, from the content script) is his too, unless it is
+// one of the run's episodes loaded again.
 const opening = new Set();
-async function lentMoved(tabId, url) {
+function moveVerdict(u, hasUrl, isOpening, ids) {
+  if (!onPlayerSite(u)) return 'his';
+  if (!hasUrl || isOpening) return isOpening ? 'opening' : 'reload';
+  if (onRunPage(u, ids)) return 'run';
+  if (H.isWatchUrl(u)) return 'site-moved-on';
+  return 'his';
+}
+// (`wasOpening` read when Chrome told it, before anything is awaited: the walk's `settled` may land meanwhile)
+async function lentMoved(tabId, url, wasOpening = opening.has(tabId)) {
   const lent = await getLent();
   if (!lent || lent.tabId !== tabId || lent.left) return;
   const u = url || ((await chrome.tabs.get(tabId).catch(() => null)) || {}).url;
-  const site = onPlayerSite(u);
-  // a load with no new address (a reload, a frame) on the sites is not a move; one off them, or out of sight, is
-  if (!url || opening.has(tabId) ? site : site && onRunPage(u, lent.ids)) return;
-  await leaveLent(tabId, 'stopped (you left the tab)');
+  const verdict = moveVerdict(u, !!url, wasOpening, lent.ids);
+  runLog('bg', 'address', { tab: tabId, to: where(u), verdict });
+  if (verdict === 'his') await leaveLent(tabId, 'stopped (you left the tab)');
+}
+async function docStarted(tabId, url, wasOpening = opening.has(tabId)) {
+  const lent = await getLent();
+  if (!lent || lent.tabId !== tabId || lent.left) return;
+  const ours = wasOpening || onRunPage(url, lent.ids);
+  runLog('bg', 'new-page', { tab: tabId, to: where(url), verdict: wasOpening ? 'opening' : ours ? 'run' : 'his' });
+  if (!ours) await leaveLent(tabId, 'stopped (the tab loaded a page Ukai didn\'t open)');
 }
 
 // The run is over: Record by itself's window closes; his tab goes back to where he pressed (unless he went elsewhere
@@ -302,6 +347,7 @@ async function runEnded(tabId) {
   const lent = await getLent();
   if (!lent || lent.tabId !== tabId) return;
   await chrome.storage.session.remove('lent');
+  runLog('bg', 'run-ended', { tab: tabId, left: !!lent.left, home: where(lent.home) });
   let tab;
   try { tab = await chrome.tabs.get(tabId); } catch (e) { return; } // closed
   // no address (a site Ukai can't see: he went there) or he left: never pulled back
@@ -326,7 +372,7 @@ async function showNotice(tabId) {
   }
 }
 
-const OWN = new Set(['pair', 'forgetToken', 'muteTab', 'startHere', 'tabAlive', 'captureLive', 'runEnded', 'settled', 'openFailed', 'openOk', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab']);
+const OWN = new Set(['runLog', 'docStart', 'pair', 'forgetToken', 'muteTab', 'startHere', 'tabAlive', 'captureLive', 'runEnded', 'settled', 'openFailed', 'openOk', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab']);
 
 // Only a tab Ukai opened itself, or the one he lent with his press for the run on now, may be recorded, un-muted,
 // muted, paged or navigated (never another of his tabs).
@@ -352,10 +398,16 @@ async function openOk(job) {
   await chrome.storage.local.set({ openFails: all });
 }
 
-chrome.runtime.onMessage.addListener((m, _s, reply) => {
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (!m || (m.to && m.to !== 'background') || !OWN.has(m.type)) return false; // not for us: let others answer
   (async () => {
     switch (m.type) {
+      case 'runLog': await runLog(String(m.src || 'rec'), String(m.ev || '?'), m.data && typeof m.data === 'object' ? m.data : {}); return { ok: true };
+      case 'docStart': { // the content script: a new page in a tab (top frame only)
+        const tabId = sender && sender.tab && sender.tab.id;
+        if (typeof tabId === 'number' && !(sender.frameId > 0)) await docStarted(tabId, m.url || sender.url);
+        return { ok: true };
+      }
       case 'pair': return pairStart();
       case 'forgetToken': await D.forgetToken(m.token); return { ok: true }; // a 401 in the offscreen document
       case 'send': {
@@ -407,6 +459,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
           }
         }
         opening.add(m.tabId); // until the walk's `settled`: the site's redirects are not his
+        runLog('bg', 'navigate', { tab: m.tabId, to: where(m.url) });
         await chrome.tabs.update(m.tabId, { url: m.url });
         await loadComplete(m.tabId, 60000);
         return { ok: true };
@@ -414,6 +467,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
       case 'settled': {
         if (!(await isOwn(m.tabId))) return NOT_OWN;
         opening.delete(m.tabId);
+        runLog('bg', 'settled', { tab: m.tabId, ok: !!m.ok });
         // an episode that would not open, or his own move while it opened: his when the tab is off Ukai's sites now
         if (!m.ok) {
           const t = await chrome.tabs.get(m.tabId).catch(() => null);
@@ -434,6 +488,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
         // Ukai's own window is made small too; his tab stays as it is.
         if (!(await isOwn(m.tabId))) return NOT_OWN;
         capturing.add(m.tabId);
+        runLog('bg', 'capture-live', { tab: m.tabId });
         await chrome.tabs.update(m.tabId, { muted: false }).catch(() => {});
         const { own } = await chrome.storage.session.get('own');
         if (!own || !Object.prototype.hasOwnProperty.call(own, m.tabId)) return { ok: true };
@@ -445,6 +500,7 @@ chrome.runtime.onMessage.addListener((m, _s, reply) => {
       }
       case 'muteTab': { // the capture is ending: the tab's sound would come back to the speakers
         if (!(await isOwn(m.tabId))) return NOT_OWN;
+        runLog('bg', 'mute', { tab: m.tabId, on: !!m.on });
         await chrome.tabs.update(m.tabId, { muted: !!m.on }).catch(() => {});
         return { ok: true };
       }

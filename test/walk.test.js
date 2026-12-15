@@ -14,9 +14,11 @@ function world(opts = {}) {
       w.clock += ms;
       if (w.seekAt !== null && w.clock >= w.seekAt.ready) { w.t = w.seekAt.t; w.seekAt = null; }
       if (w.playing && w.seekAt === null && !(opts.frozen && opts.frozen(w))) w.t += ms / 1000;
+      if (opts.tick) opts.tick(w);
     },
     shouldStop: () => !!(w.stopAfter != null && w.clips.length >= w.stopAfter),
     onProgress: (p) => w.log.push(p),
+    log: (ev, data) => { (w.runLog = w.runLog || []).push(Object.assign({ ev }, data)); },
     navigate: async (u) => { w.url = u; w.t = 0; },
     streamAlive: () => (opts.dieAfterClips != null ? w.clips.length < opts.dieAfterClips : opts.alive === undefined ? true : opts.alive),
     player: {
@@ -39,7 +41,7 @@ function world(opts = {}) {
       quality: () => ({ black: !!opts.black, silent: !!opts.silent }),
     },
     api: {
-      postClip: async (job, n, blob, s, e) => { w.clips.push({ job: job.job, n, s, e }); return w.postResult; },
+      postClip: async (job, n, blob, s, e) => { w.clips.push({ job: job.job, n, s, e }); if (opts.afterClip) opts.afterClip(w); return w.postResult; },
       postDone: async (job, failed) => { w.done.push({ job: job.job, failed }); return true; },
     },
   };
@@ -450,4 +452,85 @@ test('an episode that won\'t open: its lines stay waiting (no done, none failed)
   assert.deepStrictEqual(JSON.parse(JSON.stringify(r.results[0])), { job: 1, status: 'stuck', recorded: 0, failed: [], left: 2, why: 'the player did not start (profile, sign-in or "still watching" screen?)' });
   assert.deepStrictEqual(w.done.map((d) => d.job), [2]);
   assert.ok(w.clock < 60000, 'bounded: ' + w.clock);
+});
+
+// ---- UKAI-AUTO-4: the site moving the tab on to another video by itself (Netflix's next episode at an episode's end) ----
+
+// Netflix at an episode's end: the same page plays the next episode, only its address changing (no load, no Ukai press)
+const nextEpisode = (w) => { w.url = 'https://x/watch/V9?trackId=1'; w.t = 0; w.playing = true; };
+
+test('Netflix plays the next episode after a line at the end: the walk takes the tab back to its episode and records the rest', async () => {
+  // the live run (job 15, E02): its first line in the episode's last seconds, then Netflix moved on to E03 by itself
+  let moved = false;
+  const w = world({ afterClip: (x) => { if (!moved) { moved = true; nextEpisode(x); } } });
+  const navs = [];
+  const nav = w.env.navigate;
+  w.env.navigate = async (u) => { navs.push(u); return nav(u); };
+  const r = await W.runBatch([job(15, [[0, 3408.7, 3413.1], [1, 1200, 1203], [2, 600, 602]])], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.deepStrictEqual(w.clips.map((c) => c.n), [0, 1, 2]);
+  assert.deepStrictEqual(w.done, [{ job: 15, failed: [] }]);
+  assert.deepStrictEqual(navs, ['https://x/watch/V1'], 'taken back to its own episode once');
+  assert.ok(w.clips.slice(1).every((c) => c.s > 500), 'recorded on the next episode\'s clock: ' + JSON.stringify(w.clips));
+  assert.ok(w.runLog.some((e) => e.ev === 'moved-on' && e.page === 'x/watch/V9'), 'the run log names the move');
+});
+
+test('the site moves on in the middle of a clip: that clip is never posted, the line is tried again on its own episode', async () => {
+  let moved = false;
+  const w = world({ tick: (x) => { if (!moved && x.rec && x.t > 101) { moved = true; nextEpisode(x); } } });
+  const r = await W.runBatch([job(1, [[0, 100, 103], [1, 200, 202]])], w.env);
+  assert.strictEqual(r.status, 'done');
+  assert.deepStrictEqual(w.clips.map((c) => c.n).sort(), [0, 1]);
+  assert.ok(w.clips.every((c) => c.s >= 99 && c.e < 210), 'a clip of the other video was posted: ' + JSON.stringify(w.clips));
+  assert.deepStrictEqual(w.done, [{ job: 1, failed: [] }]);
+  assert.ok(w.runLog.some((e) => e.ev === 'line-failed' && e.why === 'the site moved on to another video'));
+});
+
+test('a site that keeps moving on: after 5 take-backs the job is left waiting (no done, never reported failed)', async () => {
+  const w = world({ afterClip: nextEpisode });
+  const lines = Array.from({ length: 9 }, (_, i) => [i, 100 + i * 20, 102 + i * 20]);
+  const r = await W.runBatch([job(1, lines)], w.env);
+  const res = r.results[0];
+  assert.strictEqual(res.status, 'stuck');
+  assert.strictEqual(res.why, 'the site moved on to another video');
+  assert.strictEqual(w.clips.length, 6);
+  assert.deepStrictEqual(w.done, [], 'a done for a job whose lines still wait');
+});
+
+test('after the job, the learner\'s point is never set on another episode the site moved on to', async () => {
+  const w = world();
+  const seeks = [];
+  const seek = w.env.player.seek;
+  w.env.player.seek = async (t) => { seeks.push([w.url, t]); return seek(t); };
+  w.url = 'https://x/watch/V9'; // the site moved on after the last line
+  assert.strictEqual(await W.goBack(w.env, { t: 42 }, job(1, [])), false);
+  assert.deepStrictEqual(seeks, []);
+  w.url = 'https://x/watch/V1?trackId=2';
+  assert.strictEqual(await W.goBack(w.env, { t: 42 }, job(1, [])), true);
+  assert.deepStrictEqual(seeks.map((x) => x[1]), [42]);
+});
+
+test('the capture ends in the middle of a clip: nothing of it is posted, the run ends with the recorder\'s words for the rest', async () => {
+  let alive = true;
+  const w = world({ tick: (x) => { if (x.clips.length === 1 && x.rec && x.t > 201) alive = false; } });
+  w.env.streamAlive = () => alive;
+  w.env.stopWhy = () => 'stopped (the tab\'s recording ended by itself)';
+  const r = await W.runBatch([job(1, [[0, 100, 103], [1, 200, 204], [2, 300, 302]])], w.env);
+  assert.strictEqual(r.status, 'ended');
+  assert.deepStrictEqual(w.clips.map((c) => c.n), [0]);
+  assert.deepStrictEqual(w.done, [{ job: 1, failed: [{ n: 1, why: 'stopped (the tab\'s recording ended by itself)' }, { n: 2, why: 'stopped (the tab\'s recording ended by itself)' }] }]);
+  assert.ok(w.runLog.some((e) => e.ev === 'line-cut' && e.by === 'capture ended' && e.n === 1));
+});
+
+test('the run log: each line\'s start, its clip or its reason, and each job\'s end', async () => {
+  const w = world({ seekFails: false });
+  await W.runBatch([job(1, [[0, 100, 103]])], w.env);
+  assert.deepStrictEqual(w.runLog.map((e) => e.ev), ['open', 'opened', 'line', 'clip', 'job-end']);
+  const w2 = world({ silent: true });
+  await W.runBatch([job(1, [[0, 100, 103]])], w2.env);
+  assert.match(w2.runLog.find((e) => e.ev === 'line-failed').why, /^recorded exact silence/);
+  // a log that throws never stops a run
+  const w3 = world();
+  w3.env.log = () => { throw new Error('storage full'); };
+  assert.strictEqual((await W.runBatch([job(1, [[0, 100, 103]])], w3.env)).status, 'done');
 });

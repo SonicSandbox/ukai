@@ -642,3 +642,100 @@ test('the run ends while his tab is on a site Ukai can\'t see (the move never he
   assert.ok(!bg.did.some((d) => d[0] === 'tabs.update' && d[2].url), JSON.stringify(bg.did));
   assert.strictEqual(bg.tabs[0].url, 'https://mail.example.org/');
 });
+
+// ---- UKAI-AUTO-4: Sonic's live run stopped after one clip as "you left the tab" ----
+// Chrome reports an address change of the page itself (Netflix's history.pushState / replaceState: the next episode
+// at an episode's end) as tabs.onUpdated with the new `url`, and a `status` that is 'loading' only if the tab counts as
+// loading at that moment (Chromium tabs_event_router.cc / extension_tab_util.cc): both forms are sent here.
+const fromTab = (bg, m, tab, frameId = 0) => new Promise((resolve) => {
+  if (!bg.on.message(m, { tab: { id: tab }, frameId, url: m.url }, (r) => resolve(plain(r)))) resolve(undefined);
+});
+const logOf = (bg) => plain(bg.chrome.storage.local.o.runLog || []);
+
+test('Netflix plays the next episode by itself in his tab (only its address changes): no leave; the walk takes it back', async () => {
+  for (const change of [{ url: 'https://www.netflix.com/watch/81000003?trackId=14170286' },
+    { status: 'loading', url: 'https://www.netflix.com/watch/81000003' }]) {
+    const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+    await bg.send(RECORD_NOW);
+    await opensEpisode(bg);
+    bg.tabs[0].url = change.url;
+    bg.on.updated(7, change);
+    bg.on.updated(7, { status: 'complete' });
+    await settle();
+    assert.strictEqual(stops(bg).length, 0, 'read as his leave: ' + JSON.stringify(change));
+    assert.strictEqual(lent(bg).left, undefined);
+    // the walk still drives it (to take it back to its episode)
+    assert.deepStrictEqual(await bg.send({ type: 'navigate', tabId: 7, url: JOB.url }), { ok: true });
+    const seen = logOf(bg).find((e) => e.ev === 'address' && e.verdict === 'site-moved-on');
+    assert.strictEqual(seen.to, 'www.netflix.com/watch/81000003', 'the run log names it, path only');
+  }
+});
+
+test('Netflix\'s logo, a title page or search in that tab (the page itself, no load): still his leave', async () => {
+  for (const url of ['https://www.netflix.com/browse', 'https://www.netflix.com/search?q=x', 'https://www.netflix.com/title/80000009']) {
+    const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+    await bg.send(RECORD_NOW);
+    await opensEpisode(bg);
+    bg.tabs[0].url = url;
+    bg.on.updated(7, { url });
+    await settle();
+    assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (you left the tab)'], url);
+  }
+});
+
+test('a new page loaded in that tab that the walk did not open: his leave, even another episode; the walk\'s own loads and a reload of its episode are not', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  // the walk's own opening: its page starts while `opening`
+  await bg.send({ type: 'navigate', tabId: 7, url: JOB.url });
+  await fromTab(bg, { type: 'docStart', url: JOB.url }, 7);
+  await fromTab(bg, { type: 'docStart', url: 'https://www.netflix.com/browse?redirected=1' }, 7); // the site's redirect meanwhile
+  await bg.send({ type: 'settled', tabId: 7, ok: true });
+  // the run's episode loaded again, a frame inside the page, another tab's page: none of them his move in this tab
+  await fromTab(bg, { type: 'docStart', url: JOB.url + '?trackId=3' }, 7);
+  await fromTab(bg, { type: 'docStart', url: 'https://www.netflix.com/watch/81000099' }, 7, 3);
+  await fromTab(bg, { type: 'docStart', url: 'https://www.netflix.com/watch/81000099' }, 8);
+  await settle();
+  assert.strictEqual(stops(bg).length, 0);
+  // he typed or picked another episode's address (a load Ukai did not make): his
+  await fromTab(bg, { type: 'docStart', url: 'https://www.netflix.com/watch/81000099' }, 7);
+  await settle();
+  assert.deepStrictEqual(stops(bg).map((m) => m.why), ['stopped (the tab loaded a page Ukai didn\'t open)']);
+  assert.ok(logOf(bg).some((e) => e.ev === 'new-page' && e.verdict === 'his'));
+});
+
+test('a page starting with no run on: nothing stopped, nothing logged (the worker only wakes)', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  assert.deepStrictEqual(await fromTab(bg, { type: 'docStart', url: 'https://www.netflix.com/browse' }, 7), { ok: true });
+  await settle();
+  assert.strictEqual(stops(bg).length, 0);
+  assert.deepStrictEqual(logOf(bg), []);
+});
+
+test('the run log: the run\'s start, every address change with its verdict, the recorder\'s lines, the end; never his other sites', async () => {
+  const bg = loadBackground({ local: { token: 'T' }, tabs: [HIS()] });
+  await bg.send(RECORD_NOW);
+  await opensEpisode(bg);
+  await bg.send({ to: 'background', type: 'runLog', src: 'rec', ev: 'clip', data: { job: 2, n: 0, tracks: 'audio:live video:live' } });
+  bg.tabs[0].url = 'https://mail.example.org/inbox?secret=1';
+  bg.on.updated(7, { status: 'loading' });
+  await settle();
+  await bg.send({ type: 'runEnded', tabId: 7 });
+  await settle();
+  const log = logOf(bg);
+  const evs = log.map((e) => e.src + ':' + e.ev);
+  for (const ev of ['bg:lent', 'bg:navigate', 'bg:settled', 'rec:clip', 'bg:address', 'bg:left', 'bg:run-ended']) assert.ok(evs.includes(ev), ev + ' missing: ' + evs);
+  assert.ok(evs.indexOf('bg:lent') < evs.indexOf('rec:clip') && evs.indexOf('rec:clip') < evs.indexOf('bg:left'), 'in order: ' + evs);
+  assert.ok(log.every((e) => typeof e.t === 'number'));
+  assert.ok(!JSON.stringify(log).includes('mail.example.org'), 'his other site in the log');
+  assert.deepStrictEqual(log.filter((e) => e.ev === 'address').map((e) => e.verdict), ['opening', 'his']); // the walk's load, then his move
+});
+
+test('the run log keeps the last 600 entries, oldest dropped first', async () => {
+  const bg = loadBackground({ local: { token: 'T', runLog: Array.from({ length: 600 }, (_, i) => ({ t: i, src: 'rec', ev: 'old' + i })) } });
+  await bg.send({ to: 'background', type: 'runLog', src: 'rec', ev: 'new', data: {} });
+  const log = logOf(bg);
+  assert.strictEqual(log.length, 600);
+  assert.strictEqual(log[0].ev, 'old1');
+  assert.strictEqual(log[599].ev, 'new');
+});
