@@ -47,14 +47,104 @@
   // chrome.storage.local (`surasuraAuto`, `surasuraYoutube`) so the background and the options page read the last one
   // heard, also after a browser restart. Only where chrome.storage is (not the offscreen document, not Node).
   const SAYS = { auto_record: 'surasuraAuto', youtube_add: 'surasuraYoutube' };
-  async function keepAuto(j) {
+  async function keepAuto(j, fetchFn, port) {
     const c = root.chrome;
     const l = c && c.storage && c.storage.local;
     if (!l) return;
+    if (j.settings && typeof j.settings === 'object') return void (await syncSay(l, j.settings, fetchFn, port).catch(() => {}));
     for (const [field, key] of Object.entries(SAYS)) {
       const v = typeof j[field] === 'boolean' ? j[field] : null;
       try { if ((await l.get(key))[key] !== v) await l.set({ [key]: v }); } catch (e) { /* best effort */ }
     }
+  }
+
+  // v6, both ways (CONTRACT.md § Both ways): the three options are one value on both sides, the newer change winning.
+  // field -> [its box's key, the box's last change time (ms; none = 0: never changed since v6), v5's say key, default].
+  // Event-driven only: compared at each hello Ukai already makes, and one post when his change here is the newer (his
+  // tick on the ⚙ page asks hello at once; offline, the next hello sends it). No timer, no request of its own.
+  const SYNC = {
+    badge: ['badge', 'badgeAt', null, true],
+    auto_record: ['autoRecord', 'autoRecordAt', 'surasuraAuto', false],
+    youtube_add: ['youtubeAdd', 'youtubeAddAt', 'surasuraYoutube', false],
+  };
+  const stamp = (v) => (Number.isInteger(v) && v > 0 ? v : 0);
+  const boxOf = (l, field) => { const [key, , , dflt] = SYNC[field]; return typeof l[key] === 'boolean' ? l[key] : dflt; };
+  let saySending = null; // one post at a time in this page: a hello meanwhile waits for it, then compares afresh
+  let sayQuietUntil = 0; // after a 503 / 5xx / 404: no post again from this page for a minute (a timestamp, no timer)
+  const SAY_QUIET_MS = 60 * 1000;
+  // `set` written for each field whose change time is still the one `read` had: a tick meanwhile (on the ⚙ page, or a
+  // hello in another of Ukai's pages) is never written over. (chrome.storage has no compare-and-set: one read before.)
+  async function setIfSame(l, set, read) {
+    const now = await l.get(Object.values(SYNC).map(([, atKey]) => atKey));
+    for (const [key, atKey] of Object.values(SYNC)) {
+      if (stamp(now[atKey]) !== stamp(read[atKey])) { delete set[key]; delete set[atKey]; }
+    }
+    if (Object.keys(set).length) await l.set(set);
+  }
+  // `theirs` {field: {value: true|false|null, at}} (hello's, or the jobs' or figures' answer) -> Ukai's boxes:
+  // Surasura's newer change taken (null: no say, the box stays), Ukai's newer one sent. v5's say (`surasuraAuto` …) no
+  // longer overrides a box: its value is the box's now.
+  async function syncSay(l, theirs, fetchFn, port) {
+    if (saySending) await saySending; // (never rejects) its answer first, then this one compares with it
+    const got = await l.get(Object.values(SYNC).flatMap(([key, at, say]) => (say ? [key, at, say] : [key, at])));
+    const set = {}, send = {};
+    for (const [field, [key, atKey, say]] of Object.entries(SYNC)) {
+      let box = boxOf(got, field);
+      if (say && got[say] != null) { // v5's say, as he last saw the box: its value now
+        if (typeof got[say] === 'boolean') box = got[say];
+        set[say] = null;
+      }
+      const t = theirs[field];
+      if (t && typeof t === 'object') {
+        const at = stamp(t.at), mine = stamp(got[atKey]);
+        if (at > mine) {
+          if (typeof t.value === 'boolean') box = t.value;
+          set[atKey] = at;
+        } else if (mine > at) send[field] = { value: box, at: mine };
+      }
+      if (box !== boxOf(got, field)) set[key] = box;
+    }
+    await setIfSame(l, set, got);
+    if (Object.keys(send).length && port && Date.now() >= sayQuietUntil && !saySending) {
+      saySending = sendSay(l, send, fetchFn, port).catch(() => {}).finally(() => { saySending = null; });
+      await saySending;
+    }
+  }
+  // POST /v1/settings with Ukai's newer changes -> Surasura's answer taken for each (its newer one, or its own time
+  // for ours) unless he ticked again meanwhile; unpaired or offline: nothing kept, the next hello tries again; busy or
+  // an older Surasura (404): quiet a minute; a body it refused: Surasura's taken.
+  async function sendSay(l, send, fetchFn, port) {
+    const token = (await l.get('token')).token;
+    if (!token) return;
+    const read = Object.fromEntries(Object.entries(send).map(([f, v]) => [SYNC[f][1], v.at]));
+    let r;
+    try {
+      r = await bounded(fetchFn(at(port) + '/v1/settings', { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1, settings: send }) }), STATS_MS, 'late');
+    } catch (e) { return; }
+    if (r.status === 401) return void (await forgetToken(token));
+    let j = null;
+    try { j = await bounded(r.json(), STATS_MS, 'late'); } catch (e) { /* ignore */ }
+    if (r.status === 200 && j && j.settings && typeof j.settings === 'object') {
+      const set = {};
+      for (const field of Object.keys(send)) {
+        const t = j.settings[field];
+        if (!t || typeof t !== 'object') continue;
+        const [key, atKey] = SYNC[field];
+        if (typeof t.value === 'boolean') set[key] = t.value;
+        set[atKey] = stamp(t.at);
+      }
+      await setIfSame(l, set, read);
+    } else if (r.status === 400) { // never sent again on each hello: Surasura's own value stands
+      globalThis.UKAI_DEBUG && console.log('[surasura] settings refused:', j && j.why);
+      await setIfSame(l, Object.fromEntries(Object.keys(send).map((f) => [SYNC[f][1], 0])), read);
+    } else sayQuietUntil = Date.now() + SAY_QUIET_MS;
+  }
+  // Surasura's options heard on an answer Ukai asked anyway (GET /v1/jobs, GET /v1/stats: v6): as at a hello
+  async function heardSay(j, fetchFn, port) {
+    const c = root.chrome;
+    const l = c && c.storage && c.storage.local;
+    if (!l || !j || !j.settings || typeof j.settings !== 'object') return;
+    await syncSay(l, j.settings, fetchFn, port).catch(() => {});
   }
 
   // Tries the kept port first, then 27631, 27632, ... 27635 in order, each for at most `ms`; the first 200 whose body
@@ -67,7 +157,7 @@
         const r = await within(fetchFn, at(port) + '/v1/hello', ms);
         if (!r.ok) continue;
         const j = await within(() => r.json(), '', ms);
-        if (j && j.app === 'surasura') { await keepPort(port); await keepAuto(j); return j; }
+        if (j && j.app === 'surasura') { await keepPort(port); await keepAuto(j, fetchFn, port); return j; }
       } catch (e) { /* refused, no answer in time, or not JSON: the next port */ }
     }
     await keepPort(null);
@@ -274,6 +364,7 @@
       if (r.status === 503) return { status: 'busy' };
       if (r.status === 404) return { status: 'unsupported' };
       const j = await bounded(r.json(), ms, 'late');
+      await heardSay(j, fetchFn, d.port); // (v6: Surasura's options ride along)
       return { status: 'ok', jobs: (j && j.jobs) || [] };
     } catch (e) {
       if (e && e.message === 'late') { if (ctl) ctl.abort(); return { status: 'busy' }; }
@@ -303,6 +394,7 @@
       if (r.status === 404) return { status: 'unsupported' };
       if (r.status !== 200) return { status: 'busy' };
       const j = await bounded(r.json(), ms, 'late');
+      await heardSay(j, fetchFn, d.port); // (v6: Surasura's options ride along)
       return j && j.ok && typeof j.in_library === 'boolean' ? { status: 'ok', stats: j } : { status: 'busy' };
     } catch (e) {
       if (e && e.message === 'late') { if (ctl) ctl.abort(); return { status: 'busy' }; }
@@ -445,7 +537,7 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, postWatched, postWatchLog };
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, postWatched, postWatchLog, SYNC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

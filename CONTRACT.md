@@ -12,8 +12,10 @@ program holds 27631. The extension finds it with `GET /v1/hello` (tried on 27631
 Optional (since Ukai's *Record by itself*): `"auto_record": true | false | null`. Surasura's own Settings decide the
 option for Ukai: `true` on, `false` off; `null` or a missing field leaves it to Ukai's own setting. Ukai keeps the last
 answer it heard (also over a browser restart), shows its box as "set in Surasura" while it is `true` / `false`, and
-starts its back-off afresh when it turns `true`. No new call: Ukai already asks `hello` every minute and on each popup.
-Since v5 also `"youtube_add"` the same way (§ *Surasura's say*, at the end).
+starts its back-off afresh when it turns `true`. No new call: Ukai asks `hello` on each popup (every 2 s while it is
+open), on its ⚙ page, and before sending a waiting subtitle.
+Since v5 also `"youtube_add"` the same way (§ *Surasura's say*). Since v6 also `"settings"`: both ways (§ *Both ways*,
+at the end); a v6 Ukai reads that and no longer locks its boxes.
 
 ## Pairing (replaces copying a token)
 `POST /v1/pair` (body `{"version": "<manifest version>"}`, no token) → `{"pair": "<id>", "code": "<4 digits>", "wait_s": 600}`;
@@ -197,3 +199,49 @@ pause of hours) is its next part, its start a millisecond later: never written o
 `hello`'s optional `auto_record` (Record by itself) and `youtube_add` (Add YouTube videos I open), each `true` on,
 `false` off, `null` or missing: Ukai's own box decides. Ukai keeps the last answer it heard for each (also over a
 browser restart) and shows that box as "set in Surasura" while it is `true` / `false`.
+
+---
+
+# v6: both ways (draft)
+
+`hello` answers `"contract": 6`. Ukai's three options are one value on both sides: a change in Ukai shows in
+Surasura's Settings (the Ukai row), and a change there shows in Ukai. The newer change wins. Event-driven only: no
+timer and no new request of either side's own. Ukai compares at each `hello` it already makes (its popup, its ⚙ page,
+a subtitle waiting to go, a YouTube video opened while *Add YouTube videos I open* is on) and on two answers it asks
+for anyway, which carry the same `settings` since v6: `GET /v1/jobs` (each minute while *Record by itself* is on) and
+`GET /v1/stats/…` (a video tab's figures). It makes one post when its own change is the newer. A change made in
+Surasura while none of these happens reaches Ukai at the next one (opening Ukai's popup or ⚙ page is one).
+
+| Field | Ukai's box | Default in Ukai |
+| --- | --- | --- |
+| `badge` | % known on Ukai's icon | on |
+| `auto_record` | 🎬 Record by itself | off |
+| `youtube_add` | ▶ Add YouTube videos I open | off |
+
+## hello's `settings`
+`"settings": {"badge": {"value": true|false|null, "at": <ms>}, "auto_record": {…}, "youtube_add": {…}}`
+- `value`: Surasura's, `null` = Surasura has no say yet (In Ukai): Ukai's box stays as it is.
+- `at`: the time of that value's last change, ms since 1970 (one computer: both sides read the same clock). `0` = never
+  changed; a value set in Surasura before v6 counts as `1`.
+- Ukai keeps beside each box the time of its own last change (`0`: never changed since v6). Then, per field:
+  Surasura's `at` newer → Ukai takes its value (a `null` leaves the box) and its `at`; Ukai's newer → Ukai sends it
+  (below); the same → nothing.
+- v5's `auto_record` / `youtube_add` stay beside it for an older Ukai (they read only those). A v6 Ukai reads
+  `settings` instead: a v5 say it kept (`surasuraAuto` …) becomes its box's value, and the box is no longer locked.
+
+## POST /v1/settings
+Paired (`X-Surasura-Token`). Body: `{"schema": 1, "settings": {"<field>": {"value": true|false, "at": <ms>}, …}}` —
+only the fields whose change in Ukai is newer than Surasura's. A field Surasura doesn't know is let go.
+→ `200 {"ok": true, "settings": {…}}` — all three as Surasura keeps them now, `hello`'s shape. Surasura keeps a field
+only when its `at` is newer than its own (a time ahead of Surasura's clock is kept as now). Ukai takes the answer for
+each field it sent, so both end the same, also when Surasura's own change came in between.
+→ `400` a body it can't take (Ukai lets that change go: Surasura's value stands) · `401` · `503` busy, `404` (not
+expected: an older Surasura has no `settings` to compare with) — Ukai keeps its change and posts again a minute later
+at the earliest, at a `hello`.
+Ukai writes an answer only over a box whose change time is still the one it sent or read: a tick meanwhile wins and
+goes at the next `hello`.
+
+Offline: Ukai keeps its own change and its time, and sends it at the first `hello` Surasura answers.
+
+Older counterparts: a v6 Surasura with a v5 Ukai — the v5 fields as before (Surasura's say, and a value a newer Ukai
+sent); the v5 Ukai never posts. A v6 Ukai with a v5 Surasura — no `settings`: v5's say as before, nothing posted.

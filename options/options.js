@@ -12,11 +12,18 @@ el('forget').onclick = async () => {
   el('msg').replaceChildren(document.createTextNode('Disconnected here'), Q.mark('Surasura keeps its side until you press Forget Ukai there.'));
   show();
 };
-// Record by itself and Add YouTube videos I open: Ukai's own tick (off unless ticked), unless Surasura's Settings say on
-// or off (hello's auto_record / youtube_add, kept as `surasuraAuto` / `surasuraYoutube`): then the box shows Surasura's
-// say and can't be changed here.
-const WHAT = 'When Surasura waits for clips, Ukai opens its own window, never while you watch a video. One click on Ukai\'s icon there records them all.';
-const YT_WHAT = 'A Japanese video you open on YouTube goes into Surasura with its transcript (after Surasura\'s YouTube risk OK). Left within 2 minutes: Surasura takes it out again (its rule: Settings, the Ukai row).';
+// Record by itself and Add YouTube videos I open: Ukai's own tick (off unless ticked). With a Surasura of contract 6 the
+// three boxes are the same as its Settings, the newer change winning (src/delivery.js SYNC): a tick here is kept with
+// its time and sent at once through hello. An older Surasura's say (hello's auto_record / youtube_add, kept as
+// `surasuraAuto` / `surasuraYoutube`) shows in the box, which can't be changed here then.
+const SAME = ' The same in Surasura\'s Settings (the Ukai row): change it here or there.';
+const WHAT = 'When Surasura waits for clips, Ukai opens its own window, never while you watch a video. One click on Ukai\'s icon there records them all.' + SAME;
+const YT_WHAT = 'A Japanese video you open on YouTube goes into Surasura with its transcript (after Surasura\'s YouTube risk OK). Left within 2 minutes: Surasura takes it out again (its rule: Settings, the Ukai row).' + SAME;
+// a tick here: the box and its change time, then hello (Surasura's newer change wins; offline, the next hello sends it)
+async function ticked(key, value) {
+  await chrome.storage.local.set({ [key]: value, [key + 'At']: Date.now() });
+  self.SurasuraDelivery.hello(fetch).catch(() => null);
+}
 async function showSay(box, label, own, say, words, what) {
   const l = await chrome.storage.local.get([own, say]);
   const fromSurasura = typeof l[say] === 'boolean';
@@ -33,19 +40,19 @@ async function showSay(box, label, own, say, words, what) {
 }
 const showAuto = () => showSay('autoRecord', 'autoLabel', 'autoRecord', 'surasuraAuto', '🎬 Record by itself', WHAT);
 const showYoutube = () => showSay('youtubeAdd', 'youtubeLabel', 'youtubeAdd', 'surasuraYoutube', '▶ Add YouTube videos I open', YT_WHAT);
-el('youtubeAdd').onchange = () => chrome.storage.local.set({ youtubeAdd: el('youtubeAdd').checked });
+el('youtubeAdd').onchange = () => ticked('youtubeAdd', el('youtubeAdd').checked);
 // Ticking it again starts afresh: no back-off left from earlier windows.
 el('autoRecord').onchange = async () => {
-  await chrome.storage.local.set({ autoRecord: el('autoRecord').checked });
   await chrome.storage.local.remove('autoBackoff');
+  await ticked('autoRecord', el('autoRecord').checked);
 };
 // The % on Ukai's icon (the episode line's, src/stats.js): on unless turned off here.
-const BADGE = 'On a Netflix, Disney+ or YouTube video in Surasura: its % known, in Surasura\'s colours.';
+const BADGE = 'On a Netflix, Disney+ or YouTube video in Surasura: its % known, in Surasura\'s colours.' + SAME;
 async function showBadge() {
   el('badge').checked = self.UkaiStats.badgeOn(await chrome.storage.local.get('badge'));
   el('badgeLabel').replaceChildren(document.createTextNode('% known on Ukai\'s icon'), Q.mark(BADGE));
 }
-el('badge').onchange = () => chrome.storage.local.set({ badge: el('badge').checked });
+el('badge').onchange = () => ticked('badge', el('badge').checked);
 chrome.storage.onChanged.addListener((ch) => {
   if ('badge' in ch) showBadge();
   if ('token' in ch) show(); // paired, or a 401 removed it

@@ -382,8 +382,19 @@ test('Surasura\'s Settings turn Record by itself on: the back-off starts afresh,
   const bg2 = loadBackground({ local: { token: 'T', autoBackoff: { misses: 3, nextAt: 1 } } });
   bg2.on.storage({ surasuraAuto: { oldValue: true, newValue: true } }, 'local');
   bg2.on.storage({ surasuraAuto: { oldValue: null, newValue: false } }, 'local');
+  bg2.on.storage({ autoRecord: { oldValue: true, newValue: false } }, 'local');
   await settle();
   assert.ok(bg2.chrome.storage.local.o.autoBackoff);
+  // v6 (UKAI-SYNC-2WAY): Surasura's change lands in the box itself: turned on, the back-off starts afresh too
+  const bg3 = loadBackground({ local: { token: 'T', autoBackoff: { misses: 3, nextAt: Date.now() + 3600000 } } });
+  bg3.on.storage({ autoRecord: { oldValue: false, newValue: true } }, 'local');
+  await settle();
+  assert.strictEqual(bg3.chrome.storage.local.o.autoBackoff, undefined);
+  // v5's say handed over to the box (on before, on after): the back-off stays
+  const bg4 = loadBackground({ local: { token: 'T', autoBackoff: { misses: 3, nextAt: 1 } } });
+  bg4.on.storage({ surasuraAuto: { oldValue: true, newValue: null }, autoRecord: { oldValue: false, newValue: true } }, 'local');
+  await settle();
+  assert.ok(bg4.chrome.storage.local.o.autoBackoff);
 });
 
 test('Surasura says off: the minute\'s look opens nothing though Ukai\'s box is ticked', async () => {

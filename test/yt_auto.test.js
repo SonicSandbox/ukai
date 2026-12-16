@@ -777,7 +777,10 @@ test('⚙: ▶ Add YouTube videos I open is off by default, his own tick when Su
   assert.ok(!o.els.youtubeLabel.children.some((c) => c.className === 'tag'));
   o.els.youtubeAdd.checked = true;
   await o.els.youtubeAdd.onchange();
-  assert.deepStrictEqual(o.changed.map((x) => JSON.parse(JSON.stringify(x))), [{ youtubeAdd: true }]);
+  // (since v6 with its change time beside it: UKAI-SYNC-2WAY, test/sync.test.js)
+  assert.deepStrictEqual(o.changed.map((x) => Object.keys(x)), [['youtubeAdd', 'youtubeAddAt']]);
+  assert.strictEqual(o.changed[0].youtubeAdd, true);
+  assert.ok(Number.isInteger(o.changed[0].youtubeAddAt));
 });
 
 test('⚙: Surasura\'s say shows in the box, can\'t be changed here, and says where to change it', async () => {

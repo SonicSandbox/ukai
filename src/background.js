@@ -714,10 +714,13 @@ chrome.tabs.onRemoved.addListener((id) => {
   leaveLent(id, 'stopped (the tab was closed)').catch(() => {});
   watchTabGone(id).catch(() => {}).then(ytSweepSoon);
 });
-// Surasura's Settings turning Record by itself on (hello's `auto_record`, src/delivery.js) starts afresh, as ticking
-// it here does: no back-off left from earlier windows
+// Surasura's Settings turning Record by itself on (hello's `auto_record`, src/delivery.js; since v6 the box itself)
+// starts afresh, as ticking it here does: no back-off left from earlier windows
+const turnedOn = (c) => !!c && c.newValue === true && c.oldValue !== true;
 chrome.storage.onChanged.addListener((ch, area) => {
-  if (area === 'local' && ch.surasuraAuto && ch.surasuraAuto.newValue === true && ch.surasuraAuto.oldValue !== true) {
+  // (v5's say handed over to the box, true both before and after: still on, nothing starts afresh)
+  const handedOver = ch.surasuraAuto && ch.surasuraAuto.oldValue === true;
+  if (area === 'local' && (turnedOn(ch.surasuraAuto) || (turnedOn(ch.autoRecord) && !handedOver))) {
     chrome.storage.local.remove('autoBackoff').catch(() => {});
   }
   if (area === 'local' && (ch.badge || ch.token)) badgeAll().catch(() => {}); // the setting, or connected / not

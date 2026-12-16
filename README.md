@@ -78,8 +78,8 @@ popup then shows "🎬 N episodes · M lines" (the ? beside it says how it works
    and reason, the recording's state, each address change of the tab and what Ukai made of it), to paste to whoever
    helps. It is kept only in this browser (the last 3000 steps), with episode ids and Netflix / Disney+ paths only.
 
-**Record by itself** *(an option in Ukai's settings ⚙, off by default; Surasura's Settings can turn it on or off
-for Ukai, and then the box shows "set in Surasura")*: when episodes wait, Ukai opens its small window
+**Record by itself** *(an option in Ukai's settings ⚙, off by default; the same in Surasura's Settings, the Ukai row:
+change it in either, the last change wins; an older Surasura's say shows as "set in Surasura")*: when episodes wait, Ukai opens its small window
 by itself on the first one, without taking the focus, and its page says what to do: **click the Ukai icon in that
 window's toolbar once** (Alt+Shift+S works too once you click into that window). That one click records every waiting episode, then the window closes. It never opens
 while one of your tabs holds a Netflix or Disney+ player; if you start a video while its window waits, the window closes,
@@ -140,8 +140,8 @@ On a watch page the popup offers **Send this video to Surasura**, and on a playl
 the whole playlist**. Only the link goes to `POST /v1/youtube`; nothing is recorded or downloaded here. If Surasura
 answers 409, its words are shown.
 
-**Add YouTube videos I open** *(an option in Ukai's settings ⚙, off by default; Surasura's Settings can turn it on or
-off for Ukai, as Record by itself)*: a video you open whose audio YouTube's own page data says is Japanese (its
+**Add YouTube videos I open** *(an option in Ukai's settings ⚙, off by default; the same in Surasura's Settings, as
+Record by itself)*: a video you open whose audio YouTube's own page data says is Japanese (its
 auto-captions, or its default audio track; Japanese subtitles alone don't count) goes to Surasura by itself, as if you
 pressed Send, only while Surasura's library is Japanese and the video isn't in it yet. When you leave it, Ukai tells
 Surasura once how long you watched it (playing, ads not counted) and whether to its end: Surasura takes a video you left
