@@ -19,7 +19,8 @@ at the end); a v6 Ukai reads that and no longer locks its boxes.
 
 ## Pairing (replaces copying a token)
 `POST /v1/pair` (body `{"version": "<manifest version>"}`, no token) → `{"pair": "<id>", "wait_s": 600}` (before v7
-also `"code"`: § *v7*); Surasura's window asks *Allow Ukai to send to Surasura?*. The extension looks at `GET /v1/pair/<id>` about every second: `{"state": "waiting"}` · `{"state": "denied"}` (once) ·
+also `"code"`: § *v7*); Surasura's window asks *Allow Ukai to send to Surasura?*. The extension looks at
+`GET /v1/pair/<id>` about every second: `{"state": "waiting"}` · `{"state": "denied"}` (once) ·
 `{"state": "allowed", "token": "<token>"}` (once; the extension keeps it as `X-Surasura-Token`) · `404` gone/expired ·
 `409` Surasura is asking about another extension · `403`. A new Allow replaces the pairing: the old token gets `401`,
 and the extension then offers Connect again.
@@ -251,18 +252,23 @@ sent); the v5 Ukai never posts. A v6 Ukai with a v5 Surasura — no `settings`: 
 
 `hello` answers `"contract": 7`. Surasura knows Ukai by its extension id, not by a code the learner matches:
 
-- **Ukai's ids are pinned in Surasura** (`app/services/ukai_pairing.py` `UKAI_IDS`): the id every unpacked Ukai has
-  (fixed by the manifest's `"key"`, the public half of Ukai's key) and, once Ukai is listed, each store's id.
-  `"key"` is a public key, not a permission: it only fixes the id. The store zip (`tools/pack.js`) leaves it out; a
-  store gives its own id, added to Surasura's list at listing.
-- `POST /v1/pair` from any other id (the `Origin`, `chrome-extension://<id>`) → `403 {"kind": "refused", "why": "This
-  extension isn't Ukai: only Ukai can pair with Surasura."}`, before any card opens.
+- **Ukai's ids are pinned in Surasura** (`app/services/ukai_pairing.py` `ukai_ids()`: `DEV_ID` + `STORE_IDS`): the
+  id every unpacked Ukai has (fixed by the manifest's `"key"`, the public half of Ukai's key) and, once Ukai is
+  listed, each store's id. `"key"` is a public key, not a permission: it only fixes the id. The store zip
+  (`tools/pack.js`) leaves it out; a store gives its own id, added to Surasura's list at listing — a Surasura carrying
+  it must be out before that store's Ukai.
+- The key being public, any extension loaded unpacked (Developer mode) can claim the unpacked id: the card says so
+  (⚠ allow it only if you loaded it yourself and just pressed Connect). The learner's Allow stays the only gate.
+- `POST /v1/pair` from any other id (the `Origin`, `chrome-extension://<id>`) → `403 {"kind": "refused", "why":
+  "Surasura doesn't know this extension: if it is Ukai, update it, then press Connect again."}`, before any card.
 - From a pinned id → `{"pair": "<id>", "wait_s": 600}`: no `code`. The card asks once, *Allow 鵜 Ukai to send to
   Surasura?*, naming where that Ukai came from. The rest (`GET /v1/pair/<id>`, the token, a new Allow replacing the
   pairing, Forget) is as before.
 - A pairing kept from before v7 stays valid until *Forget Ukai* (the learner allowed it with the code).
 
 Older counterparts: a v7 Surasura with an older Ukai (no `"key"`: its id comes from its folder) — its pair ask gets the
-403 above, and its menu shows the words; a pairing it already has keeps working until Forget. A v7 Ukai has a new id
-(to the browser a new extension: no token kept), so it offers Connect: one Allow, which replaces the older pairing. A v7 Ukai with an older Surasura —
-the answer's `code` is not read; the older card still shows its code.
+403 above, and its menu shows the words; a pairing it already has keeps working until Forget. A v7 Ukai has a new id:
+to the browser a new extension, so its local storage starts fresh (no token, no back-off, no watch-time log waiting;
+the three options come back from Surasura through v6's `settings` where Surasura has a say). It offers Connect: one
+Allow, which replaces the older pairing. A v7 Ukai with an older Surasura — the answer's `code` is not read; the older
+card still shows its code.

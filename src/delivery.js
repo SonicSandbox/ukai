@@ -187,8 +187,8 @@
     } catch (e) { /* best effort: the next 401 tries again */ }
   }
 
-  // Pairing (Surasura's one-Allow flow): ask, show the code, then look every second until the learner answers there.
-  // -> {status: 'asked', pair, code} | offline | busy (another extension is being asked, or Surasura is busy) |
+  // Pairing (Surasura's one-Allow flow): ask, then look every second until the learner answers there (no code since
+  // contract 7). -> {status: 'asked', pair} | offline | busy (another extension is being asked, or Surasura is busy) |
   //    closed (Surasura's window is not open) | unsupported (this Surasura has no pairing) | rejected
   async function pairAsk(version, fetchFn) {
     const d = await door(fetchFn);

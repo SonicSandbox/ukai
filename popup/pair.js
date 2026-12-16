@@ -1,6 +1,7 @@
-// Popup: pairing with Surasura. One Allow in Surasura's window, nothing typed or matched: Ukai asks and shows the
-// answer (contract 7: Surasura knows Ukai by its fixed id, so there is no code). The ask and the once-a-second wait run in the background
-// (src/background.js), so the popup may close meanwhile: this box only draws what storage holds, again on each change.
+// Popup: pairing with Surasura. One Allow in Surasura's window, nothing typed or matched: Ukai asks and shows
+// the answer (contract 7: Surasura knows Ukai by its fixed id, so there is no code). The ask and the once-a-second
+// wait run in the background (src/background.js), so the popup may close meanwhile: this box only draws what storage
+// holds, again on each change.
 function initPair() {
   const box = document.getElementById('pair');
   const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text || '' }, props || {});

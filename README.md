@@ -37,7 +37,8 @@ Text-based subtitles (TTML/IMSC, WebVTT, HLS subtitle segments) only.
    **Load unpacked** → pick this folder. It should list no errors.
 2. **Pair it with Surasura.** With Surasura's window open, press **Connect** in Ukai's menu, then **Allow** in
    Surasura. Nothing to copy or type. (The manifest's `"key"` gives every unpacked Ukai the same id, the one
-   Surasura knows; it is a public key, not a permission.)
+   Surasura knows; it is a public key, not a permission. A Ukai loaded before the key came has another id: remove
+   it in the extensions page and load this folder again — its options come back from Surasura; connect once.)
 3. **Watch as usual.** Open a video on netflix.com or disneyplus.com, turn on subtitles in the language you study and let
    it play a few seconds. (Pages that were already open when you installed the extension must be reloaded once.)
 
