@@ -666,6 +666,15 @@ test('background: a Japanese video opened in a YouTube tab is added as Ukai\'s o
   assert.strictEqual(bg.asked.length, 2);
 });
 
+test('background: the line\'s figures asked before the add are dropped once it is added, or its link already runs', async () => {
+  // (the "not in" asked first would otherwise be kept five minutes: no % or badge once Surasura has counted it)
+  for (const [add, did] of [[() => [200, { ok: true, queued: 1 }], 'added'], [() => [200, { ok: true, queued: 0, removed: false }], 'in']]) {
+    const bg = background({ add });
+    assert.deepStrictEqual(await bg.send({ type: 'ytOpened', video: V, audio: 'ja' }, bg.fromTab(7, W)), { ok: true, did });
+    assert.deepStrictEqual((await bg.chrome.storage.session.get('stats')).stats || {}, {}, did);
+  }
+});
+
 test('background: Surasura\'s say decides over Ukai\'s own box, both ways', async () => {
   const off = background({ local: { token: 'T', youtubeAdd: true, surasuraYoutube: false } });
   assert.deepStrictEqual(await off.send({ type: 'ytOpened', video: V, audio: 'ja' }, off.fromTab(7, W)), { ok: true, did: 'off' });

@@ -57,6 +57,39 @@ test('an episode out of the learning order says why it has no new count, never "
   assert.ok(!p.hint.includes('Generate') && p.hint.startsWith('🆕 New\nCounted for episodes in your learning order'), p.hint);
 });
 
+test('a video on its way in says what Surasura is doing, never 0 % and never "Not in Surasura"', () => {
+  // its transcript still downloading (an automatic add), then in New arrivals with its count not come yet
+  const base = Object.assign({}, IN, { pct: null, band: 'plain', new: null, new_words: [], new_more: 0, young_words: [],
+    cards: 0, fresh: true });
+  const coming = S.parts(Object.assign({}, base, { pending: 'transcript', why: null }));
+  assert.deepStrictEqual([coming.pct, coming.bare, coming.rest], ['—', true, '⏳ getting its transcript']);
+  assert.strictEqual(coming.pending, '⏳ getting its transcript');
+  assert.ok(coming.hint.startsWith('🆕 New\nSurasura is downloading its transcript'), coming.hint);
+  const counting = S.parts(Object.assign({}, base, { pending: 'counting', why: 'not in the learning order' }));
+  assert.deepStrictEqual([counting.bare, counting.pending], [true, '⏳ counting']);
+  assert.ok(counting.hint.includes('New arrivals') && !counting.hint.includes('learning order'), counting.hint);
+  assert.deepStrictEqual(S.badge(Object.assign({}, base, { pending: 'counting' })), { text: '' }); // no figure: no mark
+  // a figure the plan counted before it moved out: the % stays, "counting" in place of the new count
+  const half = S.parts(Object.assign({}, base, { pct: 64, band: 'warn', pending: 'counting' }));
+  assert.deepStrictEqual([half.pct, half.bare, half.rest], ['64%', false, '⏳ counting']);
+  // not current: the stale rule first (a dash and "Generate"), whatever it is doing; an unknown word: as before
+  assert.ok(S.parts(Object.assign({}, base, { pending: 'counting', fresh: false })).hint.includes('Generate'));
+  assert.strictEqual(S.parts(Object.assign({}, base, { pending: 'later' })).pending, '');
+  // a word not Ukai's (or one an object has by itself): nothing said, kept as long as any figures
+  for (const w of ['constructor', 'toString', 'later', 7]) assert.strictEqual(S.parts(Object.assign({}, base, { pending: w })).pending, '');
+  // an answer without it (a Surasura before it): no pending
+  assert.strictEqual(S.parts(IN).pending, '');
+});
+
+test('an episode in New arrivals shows its estimate: the % and badge, N new, its words once placed', () => {
+  const a = Object.assign({}, IN, { new_words: [], new_more: 0, cards: 0, arrival: true, why: 'not in the learning order' });
+  const p = S.parts(a);
+  assert.deepStrictEqual([p.pct, p.band, p.bare, p.rest, p.pending], ['72%', 'warn', false, '48 new', '']);
+  assert.ok(p.hint.startsWith('🆕 New\n48 if you start it next. Its words show once it\'s in your learning order.') && p.hint.includes('🌱 Young\n約束'), p.hint);
+  assert.deepStrictEqual(S.badge(a), { text: '72%', color: '#e7bf72', ink: '#04060a' });
+  assert.strictEqual(S.parts(Object.assign({}, a, { new: 0 })).hint.split('\n\n')[0], '🆕 New\nnone');
+});
+
 test('the icon\'s mark: the % in Surasura\'s band colour, nothing without a figure', () => {
   assert.deepStrictEqual(S.badge(IN), { text: '72%', color: '#e7bf72', ink: '#04060a' });
   assert.strictEqual(S.badge(Object.assign({}, IN, { pct: 98, band: 'ok' })).color, '#7fcf9f');
@@ -76,6 +109,33 @@ function session(init) {
   const o = Object.assign({}, init);
   return { o, get: async (k) => (k in o ? { [k]: o[k] } : {}), set: async (v) => { Object.assign(o, JSON.parse(JSON.stringify(v))); } };
 }
+
+test('a pending answer is kept only briefly: its figures come soon', async () => {
+  const s = session();
+  const v = { site: 'youtube', id: 'Qm7xT2bLp9A' };
+  const pending = Object.assign({}, IN, { pct: null, new: null, pending: 'counting' });
+  await S.keep(s, v, pending, 1000);
+  assert.ok(S.PENDING_TTL < S.TTL && S.PENDING_TTL <= 60000); // (asked again by the minute's look at the latest)
+  assert.deepStrictEqual(await S.kept(s, v, 1000 + S.PENDING_TTL - 1), pending);
+  assert.strictEqual(await S.kept(s, v, 1000 + S.PENDING_TTL), null);
+  await S.keep(s, v, IN, 2000); // counted: kept as long as any
+  assert.deepStrictEqual(await S.kept(s, v, 2000 + S.PENDING_TTL), IN);
+});
+
+test('a keep and a drop of the same video go one at a time: a drop after a keep always wins', async () => {
+  // (each reads, changes and writes the one object: a keep still in flight once wrote back a video just dropped)
+  const o = {};
+  const slow = { get: async (k) => { await new Promise((r) => setTimeout(r, 5)); return k in o ? { [k]: JSON.parse(JSON.stringify(o[k])) } : {}; },
+    set: async (v) => { await new Promise((r) => setTimeout(r, 5)); Object.assign(o, JSON.parse(JSON.stringify(v))); } };
+  const v = { site: 'youtube', id: 'Qm7xT2bLp9A' };
+  const notIn = { ok: true, in_library: false, language: 'ja' };
+  await Promise.all([S.keep(slow, v, notIn, 1000), S.drop(slow, v)]);
+  assert.strictEqual(await S.kept(slow, v, 1000), null);
+  // and an odd pending word is kept as long as any answer (never mistaken for a short one)
+  const s = session();
+  await S.keep(s, v, Object.assign({}, IN, { pending: 'constructor' }), 1000);
+  assert.ok(await S.kept(s, v, 1000 + S.PENDING_TTL));
+});
 
 test('figures are kept per video for five minutes, the latest few only, and dropped after a send', async () => {
   const s = session();

@@ -3,6 +3,7 @@
 // Nothing is counted here: every number is the one Surasura's row shows. Nothing is ever put on the site's page.
 (function (root) {
   const TTL = 5 * 60 * 1000; // a video's figures are asked again after this long (or at once after a Send)
+  const PENDING_TTL = 20 * 1000; // ... a video Surasura is still bringing in or counting: soon (the minute's look)
   const KEPT = 40; // videos whose figures are kept (chrome.storage.session `stats`), the latest asked
   // Surasura's *% known* bands (its app/theme.py STATUS; the rows' plain one is the ink)
   const BAND = { ok: '#7fcf9f', warn: '#e7bf72', plain: '#7d8aa2' };
@@ -30,26 +31,43 @@
 
   const list = (words, more) => words.join(' · ') + (more ? ` · +${more} more` : '');
 
+  // Surasura's `pending` (a video on its way in, its figures not counted yet) -> the line's words (PROVISIONAL)
+  const PENDING = {
+    transcript: ['⏳ getting its transcript', 'Surasura is downloading its transcript. This line fills in once it\'s counted.'],
+    counting: ['⏳ counting', 'In New arrivals: Surasura is counting its words. This line fills in once it\'s done.'],
+  };
+  // Surasura's `pending` when it is one Ukai knows, else null (kept briefly, and said, only then)
+  const pendingOf = (s) => (s && typeof s.pending === 'string' && Object.prototype.hasOwnProperty.call(PENDING, s.pending)
+    ? PENDING[s.pending] : null);
+
   // The figures -> the line's parts: {pct, band, rest, hint}. `pct` "72%" (or "—" with no figure), `rest` the words after
   // it, `hint` the ?'s words: the new words (the episode's most used first) and the young ones (cards still learned) —
   // each its heading on a line, its words on the next, a blank line between the two (the bubble keeps line breaks).
+  // `pending`: what Surasura is still doing (its words instead of "— new"). An episode in New arrivals (`arrival`): its
+  // N new is New arrivals' estimate, its words listed once it has a place in the order.
   function parts(s) {
     const counted = s.pct != null && s.fresh !== false; // (not current: a dash, never the last figure as today's)
     const pct = counted ? s.pct + '%' : '—';
     const known = s.score === 'sentences' ? 'sentences known' : 'known';
-    const bits = [`${s.new == null ? '—' : s.new} new`];
+    const wait = s.new == null && s.fresh !== false ? pendingOf(s) : null;
+    const bits = [wait ? wait[0] : `${s.new == null ? '—' : s.new} new`];
     if (s.cards > 0) bits.push(`🃏 ${s.cards} card${s.cards === 1 ? '' : 's'}`);
     const blocks = [];
-    if (s.new == null) {
+    if (wait) blocks.push('🆕 New\n' + wait[1]);
+    else if (s.new == null) {
       blocks.push('🆕 New\n' + (s.fresh === false ? 'Generate in Surasura to count them.'
-        : 'Counted for episodes in your learning order.')); // (New arrivals, Finished)
+        : 'Counted for episodes in your learning order.')); // (Finished)
+    }
+    else if (s.arrival === true && !s.new_words.length) {
+      blocks.push('🆕 New\n' + (s.new ? `${s.new} if you start it next. Its words show once it's in your learning order.` : 'none'));
     }
     else blocks.push('🆕 New\n' + (s.new_words.length ? list(s.new_words, s.new_more) : 'none'));
     if (s.young_words && s.young_words.length) blocks.push('🌱 Young\n' + list(s.young_words, s.young_more));
     const cards = s.cards > 0 ? bits.slice(1).join(' · ') : '';
     return { pct, band: counted && BAND[s.band] ? s.band : 'plain', known, rest: bits.join(' · '), hint: blocks.join('\n\n'),
-      bare: !counted && s.new == null, cards, removed: s.removed === true }; // bare: nothing counted yet, the line says
-    // only that it's in Surasura; removed: in his Removed (its figures still shown: a real watch brings it back)
+      bare: !counted && s.new == null, cards, removed: s.removed === true, pending: wait ? wait[0] : '' }; // bare: nothing
+    // counted yet, the line says only that it's in Surasura (and `pending`, what it is doing); removed: in his Removed
+    // (its figures still shown: a real watch brings it back)
   }
 
   // The icon's mark: "72%" in its band's colour; nothing with no figure.
@@ -59,15 +77,21 @@
     return { text: s.pct + '%', color: BAND[band], ink: BAND_INK[band] };
   }
 
-  // The figures kept for a video (chrome.storage.session), or null: none, or older than TTL.
+  // The figures kept for a video (chrome.storage.session), or null: none, or older than TTL (PENDING_TTL while
+  // Surasura is still bringing it in or counting it: its % comes soon, the minute's look asks again).
   async function kept(session, v, now) {
     try {
       const all = (await session.get('stats')).stats || {};
       const k = all[keyOf(v)];
-      return k && now - k.at < TTL ? k.s : null;
+      return k && now - k.at < (pendingOf(k.s) ? PENDING_TTL : TTL) ? k.s : null;
     } catch (e) { return null; }
   }
-  async function keep(session, v, s, now) {
+  // keep and drop one at a time (each reads, changes and writes the one `stats` object: a keep finishing after a
+  // drop would bring back what was dropped)
+  let line = Promise.resolve();
+  const inTurn = (fn) => { const p = line.then(fn, fn); line = p.catch(() => {}); return p; };
+  function keep(session, v, s, now) { return inTurn(() => keepNow(session, v, s, now)); }
+  async function keepNow(session, v, s, now) {
     try {
       const all = (await session.get('stats')).stats || {};
       all[keyOf(v)] = { at: now, s };
@@ -76,7 +100,8 @@
       await session.set({ stats: all });
     } catch (e) { /* best effort: asked again next time */ }
   }
-  async function drop(session, v) {
+  function drop(session, v) { return inTurn(() => dropNow(session, v)); }
+  async function dropNow(session, v) {
     try {
       const all = (await session.get('stats')).stats || {};
       if (!(keyOf(v) in all)) return;
@@ -88,7 +113,7 @@
   // The badge setting (`badge` in chrome.storage.local): on unless turned off.
   const badgeOn = (local) => local.badge !== false;
 
-  const api = { TTL, KEPT, BAND, videoOf, keyOf, parts, badge, kept, keep, drop, badgeOn };
+  const api = { TTL, PENDING_TTL, KEPT, BAND, videoOf, keyOf, parts, badge, kept, keep, drop, badgeOn };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UkaiStats = api;
 })(typeof self !== 'undefined' ? self : globalThis);

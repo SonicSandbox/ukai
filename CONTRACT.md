@@ -135,6 +135,12 @@ is asked; nothing is generated or read anew for it.
 - `young_words`: the episode's words on cards still being learned in Anki, at most 10, most used first;
   `young_more` the rest.
 - `cards`: the cards made from it (the row's ✓ count).
+- In v5 (no new contract number: fields a v4 Ukai ignores): `removed: true` with `in_library` false — the episode is in
+  Surasura's Removed (any site), its figures still given. `arrival: true` — the episode waits in New arrivals: `pct`
+  and `new` are New arrivals' own estimate (its N new if started next), `new_words` empty until it has a place.
+  `pending` — Surasura is still bringing it in, no figure yet (never a 0 %): `"transcript"` (an automatic add's
+  transcript still downloading; `in_library` true) or `"counting"` (in New arrivals, its estimate not come yet). Ukai
+  keeps a pending answer only briefly and asks again.
 → `401` · `404` no such route (a Surasura before v4: Ukai shows no line) · `503` busy or no library open.
 
 ---

@@ -548,7 +548,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'ytOpened': {
         if (!fromYoutube(sender)) return { ok: false };
         const r = await Y.opened(ytEnv, m.video, m.audio, sender.tab.id);
-        if (r === 'added') await S.drop(chrome.storage.session, { site: 'youtube', id: m.video }); // its line asks again
+        // its line asks again (added; or 'in': its link already running, the "not in" figures asked before kept no longer)
+        if (r === 'added' || r === 'in') await S.drop(chrome.storage.session, { site: 'youtube', id: m.video });
         globalThis.UKAI_DEBUG && console.log('[surasura] youtube add:', m.video, r);
         return { ok: true, did: r };
       }

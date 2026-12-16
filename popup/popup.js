@@ -35,8 +35,11 @@ function say(text, cls, hint) {
 // "Not in Surasura · Send" when it isn't there (Send: this page's own send). Nothing while Surasura doesn't answer,
 // isn't connected, or is too old for it. Asked through the background: the same figures as the icon's mark.
 let statsSend = null;
+let statsAgain = null; // while Surasura is still bringing the video in or counting it: the line asks again
+const STATS_AGAIN_MS = 10000;
 async function showStats(sendFn) {
   if (sendFn !== undefined) statsSend = sendFn;
+  if (statsAgain !== null) { clearTimeout(statsAgain); statsAgain = null; }
   const box = $('stats');
   let r = null;
   try { r = await toBackground({ type: 'stats', tabId: tab.id, url: tab.url, fresh: true }, 8000); } catch (e) { /* nothing shown */ }
@@ -61,12 +64,13 @@ async function showStats(sendFn) {
       : Object.assign(document.createElement('span'), { className: 'ok', textContent: '✓' });
     ok.dataset.hint = P.removed ? 'In Surasura\'s Removed' : 'In Surasura';
     const words = document.createElement('span'); // (one item of the line's flex row: its spaces kept)
-    if (P.bare) words.append(ok, (P.removed ? '' : ' In Surasura') + (P.cards ? ' · ' + P.cards : ''));
+    if (P.bare) words.append(ok, (P.removed ? '' : ' In Surasura') + (P.pending ? ' · ' + P.pending : '') + (P.cards ? ' · ' + P.cards : ''));
     else {
       const pct = Object.assign(document.createElement('b'), { className: 'band-' + P.band, textContent: P.pct });
       words.append(ok, P.removed ? ' · ' : ' ', pct, ` ${P.known} · ${P.rest}`);
     }
     p.append(words, Q.mark(P.hint));
+    if (P.pending) statsAgain = setTimeout(() => { if (alive()) showStats(); }, STATS_AGAIN_MS);
   }
   box.replaceChildren(p);
   box.hidden = false;
