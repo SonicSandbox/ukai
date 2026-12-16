@@ -168,14 +168,22 @@ test('a Stop is noticed during the busy waits (within half a second), not after 
 });
 
 test('pairAsk: asked / offline / unsupported / busy', async () => {
-  const ok = fakeFetch(() => ({ status: 200, body: { pair: 'abc', code: '0042', wait_s: 600 } }));
-  assert.deepStrictEqual(await D.pairAsk('0.2.0', ok), { status: 'asked', pair: 'abc', code: '0042' });
+  const ok = fakeFetch(() => ({ status: 200, body: { pair: 'abc', wait_s: 600 } })); // contract 7: no code
+  assert.deepStrictEqual(await D.pairAsk('0.2.0', ok), { status: 'asked', pair: 'abc' });
   assert.strictEqual(ok.calls[0][0], 'http://127.0.0.1:27631/v1/pair');
   assert.deepStrictEqual(JSON.parse(ok.calls[0][1].body), { version: '0.2.0' });
   assert.strictEqual((await D.pairAsk('1', fakeFetch(() => new Error('x')))).status, 'offline');
   await D.keepPort(27631); // the refused connection forgot the port; Surasura is back there
   assert.strictEqual((await D.pairAsk('1', fakeFetch(() => ({ status: 404, body: {} })))).status, 'unsupported');
   assert.strictEqual((await D.pairAsk('1', fakeFetch(() => ({ status: 409, body: { why: 'w' } })))).status, 'busy');
+});
+
+test('pairAsk: an older Surasura\'s code is not read; a 403 from a Surasura that pins Ukai\'s ids says why', async () => {
+  const older = fakeFetch(() => ({ status: 200, body: { pair: 'abc', code: '0042', wait_s: 600 } }));
+  assert.deepStrictEqual(await D.pairAsk('1', older), { status: 'asked', pair: 'abc' });
+  const why = 'This extension isn\'t Ukai: only Ukai can pair with Surasura.';
+  const refused = fakeFetch(() => ({ status: 403, body: { ok: false, kind: 'refused', why } }));
+  assert.deepStrictEqual(await D.pairAsk('1', refused), { status: 'rejected', why });
 });
 
 test('pairClaim: waiting / allowed (token) / denied / gone', async () => {

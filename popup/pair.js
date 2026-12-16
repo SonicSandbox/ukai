@@ -1,5 +1,5 @@
-// Popup: pairing with Surasura. One Allow in Surasura's window, nothing typed: Ukai asks, shows the 4-digit code
-// (only to match the one Surasura shows) and the answer. The ask and the once-a-second wait run in the background
+// Popup: pairing with Surasura. One Allow in Surasura's window, nothing typed or matched: Ukai asks and shows the
+// answer (contract 7: Surasura knows Ukai by its fixed id, so there is no code). The ask and the once-a-second wait run in the background
 // (src/background.js), so the popup may close meanwhile: this box only draws what storage holds, again on each change.
 function initPair() {
   const box = document.getElementById('pair');
@@ -29,8 +29,7 @@ function initPair() {
     box.hidden = false;
     const parts = [];
     if (pending) {
-      parts.push(Q.line('🔗 Press Allow in Surasura', 'Surasura shows this code too.'));
-      parts.push(el('p', pending.code, { className: 'code' }));
+      parts.push(Q.line('🔗 Press Allow in Surasura', 'Surasura\'s window asks: Allow 鵜 Ukai?'));
       const b = el('button', 'Cancel');
       b.onclick = () => { note = null; chrome.storage.session.remove('pending'); }; // the background stops asking
       parts.push(b);

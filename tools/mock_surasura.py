@@ -118,7 +118,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/v1/pair":  # mimics Surasura's pairing: the "Allow" comes after PAIR_LOOKS looks
             self.rfile.read(int(self.headers.get("Content-Length", "0")))
             Handler.pair_looks = 0
-            return self._send(200, {"pair": "mockmockmockmockmock12", "code": "4821", "wait_s": 600})
+            return self._send(200, {"pair": "mockmockmockmockmock12", "wait_s": 600})
         if self.path == "/v1/youtube":
             return self._youtube()
         if self.path.startswith("/v1/jobs/"):

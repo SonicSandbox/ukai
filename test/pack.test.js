@@ -119,3 +119,36 @@ test('a MAIN-world file without its switch line: the pack throws', () => {
   assert.throws(() => stage(dir), { message: 'pack: the debug switch line was not found in src/bridge.js' });
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+// ---- the manifest's key (UKAI-PAIR-1): it fixes the id of an unpacked Ukai, the one Surasura pins ----
+const crypto = require('node:crypto');
+// Surasura's app/services/ukai_pairing.py UKAI_IDS holds this id: change both together (and CONTRACT.md § v7)
+const PINNED_DEV_ID = 'anmealdhabopknliojdjdmpnlndimgac';
+// Chrome's rule: the first 32 hex digits of sha256(the key's DER bytes), 0-f written as a-p
+const idOf = (keyB64) => [...crypto.createHash('sha256').update(Buffer.from(keyB64, 'base64')).digest('hex').slice(0, 32)]
+  .map((h) => String.fromCharCode(97 + parseInt(h, 16))).join('');
+
+test('the manifest\'s key gives the id Surasura pins; it is a public key only (no private half in the repo)', () => {
+  const src = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  assert.strictEqual(typeof src.key, 'string');
+  assert.strictEqual(idOf(src.key), PINNED_DEV_ID);
+  const pub = crypto.createPublicKey({ key: Buffer.from(src.key, 'base64'), format: 'der', type: 'spki' });
+  assert.strictEqual(pub.asymmetricKeyType, 'rsa');
+  assert.ok(!(src.permissions || []).includes('key'), '"key" is not a permission');
+  for (const n of files.keys()) assert.ok(!/\.(pem|key|crx)$/.test(n), n + ' should not ship');
+});
+
+test('the store zip leaves the key out (a store gives its own id); the rest of the manifest is unchanged', () => {
+  const src = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  const shipped = JSON.parse(text('manifest.json'));
+  assert.ok(!('key' in shipped));
+  delete src.key;
+  assert.deepStrictEqual(shipped, src);
+  assert.ok(!text('manifest.json').includes('MIIB'), 'no trace of the key');
+});
+
+test('stripKey: a manifest without a key passes through the same', () => {
+  const { stripKey } = require('../tools/pack.js');
+  assert.deepStrictEqual(JSON.parse(stripKey('{"name": "鵜 Ukai", "version": "1"}')), { name: '鵜 Ukai', version: '1' });
+  assert.strictEqual(stripKey('{"key": "x", "a": [1]}'), '{\n  "a": [\n    1\n  ]\n}\n');
+});

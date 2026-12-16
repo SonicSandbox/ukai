@@ -204,7 +204,8 @@
     }
     let j = null;
     try { j = await r.json(); } catch (e) { /* ignore */ }
-    if (r.status === 200 && j && typeof j.pair === 'string' && j.code != null) return { status: 'asked', pair: j.pair, code: String(j.code) };
+    // contract 7: no code (an older Surasura still sends one: not read)
+    if (r.status === 200 && j && typeof j.pair === 'string') return { status: 'asked', pair: j.pair };
     if (r.status === 404) return { status: 'unsupported' };
     if (r.status === 503 && j && j.kind === 'closed') return { status: 'closed' };
     if (r.status === 409 || r.status >= 500) return { status: 'busy', why: j && j.why };

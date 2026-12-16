@@ -35,8 +35,9 @@ Text-based subtitles (TTML/IMSC, WebVTT, HLS subtitle segments) only.
 
 1. **Install it (unpacked).** Open `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode**.
    **Load unpacked** → pick this folder. It should list no errors.
-2. **Pair it with Surasura.** In Surasura, copy the extension token. In the extension's **Token / settings** (the
-   popup's link, or *Details → Extension options*) paste it and Save.
+2. **Pair it with Surasura.** With Surasura's window open, press **Connect** in Ukai's menu, then **Allow** in
+   Surasura. Nothing to copy or type. (The manifest's `"key"` gives every unpacked Ukai the same id, the one
+   Surasura knows; it is a public key, not a permission.)
 3. **Watch as usual.** Open a video on netflix.com or disneyplus.com, turn on subtitles in the language you study and let
    it play a few seconds. (Pages that were already open when you installed the extension must be reloaded once.)
 

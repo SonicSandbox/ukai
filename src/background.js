@@ -118,7 +118,7 @@ async function quietUntilReady(tabId) {
 }
 
 // Pairing: the ask and the once-a-second wait live here, so the popup closing (it does when the learner clicks
-// Surasura's window to press Allow) stops nothing. The popup reads `pending` ({pair, code, until}) and `pairResult`
+// Surasura's window to press Allow) stops nothing. The popup reads `pending` ({pair, until}) and `pairResult`
 // from session storage and redraws on chrome.storage.onChanged. The 'pair' alarm wakes the wait again if the service
 // worker was stopped meanwhile (Chrome stops an idle one after 30 s).
 const PAIR_MS = 10 * 60 * 1000; // Surasura keeps the question 10 min
@@ -128,7 +128,7 @@ async function pairStart() {
   const r = await D.pairAsk(chrome.runtime.getManifest().version, deps.fetch);
   if (r.status !== 'asked') return r;
   await chrome.storage.session.remove('pairResult');
-  await chrome.storage.session.set({ pending: { pair: r.pair, code: r.code, until: Date.now() + PAIR_MS } });
+  await chrome.storage.session.set({ pending: { pair: r.pair, until: Date.now() + PAIR_MS } });
   chrome.alarms.create('pair', { periodInMinutes: 0.5 });
   pairWait(); // not awaited
   return r;
