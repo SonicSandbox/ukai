@@ -24,13 +24,13 @@ test('fetch response with TTML -> hook -> content script -> state/cues', async (
   const ctx = vm.createContext({
     window: win, XMLHttpRequest: win.XMLHttpRequest, JSON, TextDecoder, Uint8Array, console: { log() {}, warn() {} },
     setInterval() {}, setImmediate, Date, Object, Array, Set, Map, JSON_: JSON,
-    document: { title: 'Netflix', querySelector: () => null },
+    document: { title: 'Netflix', querySelector: () => null, querySelectorAll: () => [], addEventListener() {} },
     location: { href: 'https://www.netflix.com/watch/81234567?x=1', hostname: 'www.netflix.com' },
     chrome: { runtime: { onMessage: { addListener(f) { onMsg = f; } } } },
   });
   ctx.self = ctx;
   vm.runInContext(src('hook.js'), ctx);
-  for (const f of ['parsers.js', 'sites/netflix.js', 'content.js']) vm.runInContext(src(f), ctx);
+  for (const f of ['parsers.js', 'sites/netflix.js', 'watch_log.js', 'content.js']) vm.runInContext(src(f), ctx);
   await win.fetch('https://x.nflxvideo.net/sub?o=1');
   await new Promise((r) => setTimeout(r, 30));
   let st; onMsg({ type: 'getState' }, null, (s) => (st = s));

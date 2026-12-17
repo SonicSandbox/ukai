@@ -28,6 +28,11 @@
       return m;
     },
     ready() { try { player(); return true; } catch (e) { return false; } },
+    // the audio track playing, as the player names it ('ja', 'en', …), for watch time; null when it can't say
+    audio() {
+      const t = player().getAudioTrack();
+      return (t && (t.bcp47 || t.language)) || null;
+    },
     blocker() {
       return document.querySelector('[data-uia="interrupt-autoplay-paused"]') ? 'are-you-still-watching' : null;
     },

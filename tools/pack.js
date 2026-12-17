@@ -2,6 +2,8 @@
 // Builds the store zip: node tools/pack.js  ->  dist/ukai-<version>.zip
 // The store build has NO developer capture probe: popup/probe.js is left out and the probe markup and its one
 // line in popup.js (between `probe:start` / `probe:end` marker lines) are cut. No packages needed (own zip writer).
+// The manifest's "key" (it fixes the id of an unpacked Ukai, the one Surasura pins) is left out too: a store gives
+// its own id and refuses a zip that carries a key. "key" is a public key, not a permission.
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
@@ -23,6 +25,13 @@ function switchOff(f, text) {
   const [on, off] = SWITCHES[f];
   if (!text.includes(on)) throw new Error('pack: the debug switch line was not found in ' + f);
   return text.replace(on, off);
+}
+
+// the manifest without "key", in the same layout
+function stripKey(text) {
+  const m = JSON.parse(text);
+  delete m.key;
+  return JSON.stringify(m, null, 2) + '\n';
 }
 
 // remove every block from a `probe:start` line to the next `probe:end` line (HTML, CSS or // comments)
@@ -54,6 +63,7 @@ function stage(root) {
     let data = fs.readFileSync(path.join(root, f));
     if (MARKED.has(f)) data = Buffer.from(stripProbe(data.toString('utf8')), 'utf8');
     if (SWITCHES[f]) data = Buffer.from(switchOff(f, data.toString('utf8')), 'utf8');
+    if (f === 'manifest.json') data = Buffer.from(stripKey(data.toString('utf8')), 'utf8');
     out.set(f, data);
   }
   return out;
@@ -94,7 +104,7 @@ function zip(files) {
   return Buffer.concat([...parts, cd, end]);
 }
 
-module.exports = { stage, zip, stripProbe, crc32 };
+module.exports = { stage, zip, stripProbe, stripKey, crc32 };
 
 if (require.main === module) {
   const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8')).version;
@@ -102,5 +112,5 @@ if (require.main === module) {
   fs.mkdirSync(path.join(ROOT, 'dist'), { recursive: true });
   const outFile = path.join(ROOT, 'dist', `ukai-${version}.zip`);
   fs.writeFileSync(outFile, zip(files));
-  console.log(`${outFile}: ${files.size} files, no capture probe`);
+  console.log(`${outFile}: ${files.size} files, no capture probe, no manifest key`);
 }

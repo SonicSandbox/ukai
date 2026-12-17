@@ -49,6 +49,8 @@ function loadBackground(storage, door) {
       onStartup: { addListener: () => {} },
       sendMessage: async () => null,
     },
+    tabs: { onUpdated: { addListener: () => {} }, onRemoved: { addListener: () => {} } }, // Record by itself and Record now listen; these tests never fire them
+    windows: { onRemoved: { addListener: () => {} } },
     alarms: {
       create: (name, info) => { alarms.set(name, info); },
       clear: async (name) => alarms.delete(name),
@@ -77,7 +79,7 @@ const settle = async (until) => { for (let i = 0; i < 200 && !until(); i++) awai
 function pairingDoor() {
   let allowed = false;
   const door = (url) => {
-    if (url.endsWith('/v1/pair')) return answer(200, { pair: 'p1', code: '0042', wait_s: 600 });
+    if (url.endsWith('/v1/pair')) return answer(200, { pair: 'p1', wait_s: 600 }); // contract 7: no code
     if (url.endsWith('/v1/pair/p1')) return answer(200, allowed ? { state: 'allowed', token: 'T1' } : { state: 'waiting' });
     if (url.endsWith('/v1/hello')) return answer(200, { app: 'surasura', contract: 3 });
     return answer(404, {});
@@ -91,7 +93,7 @@ test('(a) Connect, then the popup closes: the background keeps asking and keeps 
   const bg = loadBackground(storage, s.door);
   const r = await bg.send({ type: 'pair' });
   assert.strictEqual(r.status, 'asked');
-  assert.strictEqual(storage.data.session.pending.code, '0042', 'the popup reads the code from storage');
+  assert.deepStrictEqual(Object.keys(storage.data.session.pending).sort(), ['pair', 'until'], 'no code kept: there is none to show');
   await settle(() => bg.calls.filter((u) => u.endsWith('/v1/pair/p1')).length >= 2);
   assert.ok(!storage.data.local.token);
   s.allow(); // pressed in Surasura's window; no popup code runs here
@@ -117,7 +119,7 @@ test('(a) the service worker sleeps during the wait: the alarm wakes a new one, 
 });
 
 test('(a) the card\'s 10 minutes run out: the wait stops by itself and says so', async () => {
-  const data = { local: {}, session: { pending: { pair: 'p1', code: '0042', until: Date.now() - 1 } } };
+  const data = { local: {}, session: { pending: { pair: 'p1', until: Date.now() - 1 } } };
   const bg = loadBackground(fakeStorage(data), pairingDoor().door);
   bg.fire('pair');
   await settle(() => !data.session.pending);
@@ -128,7 +130,7 @@ test('(a) the card\'s 10 minutes run out: the wait stops by itself and says so',
 
 test('(a) Not now in Surasura: the background keeps the answer for the popup', async () => {
   const data = { local: {}, session: {} };
-  const bg = loadBackground(fakeStorage(data), (url) => (url.endsWith('/v1/hello') ? answer(200, { app: 'surasura' }) : url.endsWith('/v1/pair') ? answer(200, { pair: 'p1', code: '7', wait_s: 600 }) : answer(200, { state: 'denied' })));
+  const bg = loadBackground(fakeStorage(data), (url) => (url.endsWith('/v1/hello') ? answer(200, { app: 'surasura' }) : url.endsWith('/v1/pair') ? answer(200, { pair: 'p1', wait_s: 600 }) : answer(200, { state: 'denied' })));
   await bg.send({ type: 'pair' });
   await settle(() => data.session.pairResult);
   assert.strictEqual(data.session.pairResult.status, 'denied');
@@ -196,18 +198,11 @@ test('(b) in the offscreen document (no chrome.storage) a 401 asks the backgroun
 });
 
 // ---- (c) the Connect box: the lost-token line only after a 401 removed a token ----
-function fakeDocument() {
-  const mk = (tag) => {
-    const e = { tagName: tag, children: [], hidden: false, className: '', textContent: '', disabled: false };
-    e.replaceChildren = (...c) => { e.children = c; };
-    return e;
-  };
-  const box = mk('div');
-  return { box, document: { getElementById: (id) => (id === 'pair' ? box : null), createElement: mk } };
-}
+const { makeDom, loadHint, words, hintOf } = require('./fakedom.js');
 
 async function openPopup(storage, sent = [], reply = { status: 'asked' }) {
-  const { box, document } = fakeDocument();
+  const { document, els } = makeDom();
+  const box = document.getElementById('pair');
   const chrome = {
     storage,
     runtime: { getManifest: () => ({ version: '0.2.0' }), sendMessage: async (m) => { sent.push(m); return reply; } },
@@ -216,6 +211,7 @@ async function openPopup(storage, sent = [], reply = { status: 'asked' }) {
   ctx.self = ctx;
   ctx.self.SurasuraDelivery = D;
   vm.createContext(ctx);
+  loadHint(ctx);
   vm.runInContext(read('popup/pair.js') + '\nself.pair = initPair();', ctx, { filename: 'pair.js' });
   await settle(() => false);
   return { box, pair: ctx.pair, sent };
@@ -231,7 +227,11 @@ test('(c) first run: /v1/jobs answers 401 to no token, and the box is the plain 
   p.pair.need(); // what the mining box does on badtoken
   await settle(() => false);
   assert.strictEqual(p.box.hidden, false);
-  assert.ok(!lines(p.box).some((l) => l.className === 'bad'), 'no "went wrong" line before any pairing: ' + JSON.stringify(lines(p.box).map((l) => l.textContent)));
+  assert.ok(!lines(p.box).some((l) => /bad/.test(l.className)), 'no "went wrong" line before any pairing: ' + JSON.stringify(lines(p.box).map((l) => l.textContent)));
+  // short words, the how behind the ?
+  const first = lines(p.box)[0];
+  assert.strictEqual(words(first), '🔗 Connect to Surasura');
+  assert.match(hintOf(first), /Allow in Surasura/);
   assert.ok(p.box.children.some((c) => c.tagName === 'button' && c.textContent === 'Connect'));
 });
 
@@ -242,19 +242,35 @@ test('(c) a token Surasura refused: the box says so, and comes up by itself', as
   assert.strictEqual(p.box.hidden, true);
   await D.getJobs('old', fake(401));
   await settle(() => !p.box.hidden);
-  assert.ok(lines(p.box).some((l) => l.className === 'bad' && l.textContent === 'Surasura does not know this extension any more. Connect again.'));
+  assert.ok(lines(p.box).some((l) => /bad/.test(l.className) && words(l) === '🔗 Surasura doesn\'t know Ukai any more: connect again'));
 });
 
-test('(a) the popup only shows the code: it starts the wait in the background and draws what storage holds', async (t) => {
+test('(a) the popup only says to press Allow, no code: it starts the wait in the background and draws what storage holds', async (t) => {
   const storage = fakeStorage();
   withChrome(t, { storage });
   const p = await openPopup(storage);
   p.box.children.find((c) => c.textContent === 'Connect').onclick();
   await settle(() => p.sent.length);
   assert.strictEqual(JSON.stringify(p.sent), JSON.stringify([{ type: 'pair' }])); // made in the popup's own realm
-  await storage.session.set({ pending: { pair: 'p1', code: '0042', until: Date.now() + 600000 } }); // the background's
-  await settle(() => lines(p.box).some((l) => l.textContent === '0042'));
-  assert.ok(lines(p.box).some((l) => l.className === 'code' && l.textContent === '0042'));
+  await storage.session.set({ pending: { pair: 'p1', until: Date.now() + 600000 } }); // the background's
+  await settle(() => lines(p.box).some((l) => words(l) === '🔗 Press Allow in Surasura'));
+  assert.deepStrictEqual(lines(p.box).map(words), ['🔗 Press Allow in Surasura'], 'one line, no code to match');
+  assert.match(hintOf(lines(p.box)[0]), /Allow 鵜 Ukai\?/);
+  assert.ok(p.box.children.some((c) => c.tagName === 'button' && c.textContent === 'Cancel'));
+});
+
+test('(e) a Surasura that does not know this extension\'s id: the popup shows its no and its words', async (t) => {
+  // an older Ukai (no manifest key: its id comes from its folder) meets a contract-7 Surasura
+  const storage = fakeStorage();
+  withChrome(t, { storage });
+  const why = 'This extension isn\'t Ukai: only Ukai can pair with Surasura.';
+  const p = await openPopup(storage, [], { status: 'rejected', why }); // the background's pairAsk got 403 refused
+  p.box.children.find((c) => c.textContent === 'Connect').onclick();
+  await settle(() => lines(p.box).some((l) => /bad/.test(l.className)));
+  const no = lines(p.box).find((l) => /bad/.test(l.className));
+  assert.strictEqual(words(no), '✗ Surasura said no');
+  assert.strictEqual(hintOf(no), why);
+  assert.ok(!storage.data.session.pending, 'nothing waits: no card was opened');
 });
 
 test('(e) Surasura\'s window is closed: the popup says to open it', async (t) => {
@@ -262,7 +278,7 @@ test('(e) Surasura\'s window is closed: the popup says to open it', async (t) =>
   withChrome(t, { storage });
   const p = await openPopup(storage, [], { status: 'closed' }); // the background's pairAsk got 503 closed
   p.box.children.find((c) => c.textContent === 'Connect').onclick();
-  await settle(() => lines(p.box).some((l) => l.className === 'bad'));
-  assert.ok(lines(p.box).some((l) => l.className === 'bad' && l.textContent === 'Open Surasura\'s window, then press Connect.'),
+  await settle(() => lines(p.box).some((l) => /bad/.test(l.className)));
+  assert.ok(lines(p.box).some((l) => /bad/.test(l.className) && words(l) === 'Open Surasura\'s window, then press Connect'),
     JSON.stringify(lines(p.box).map((l) => l.textContent)));
 });

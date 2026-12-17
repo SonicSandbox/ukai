@@ -9,10 +9,18 @@ program holds 27631. The extension finds it with `GET /v1/hello` (tried on 27631
 ## GET /v1/hello
 → `200 {"app": "surasura", "version": "<x.y.z>", "contract": 1, "languages": ["ja", "zh"]}`
 
+Optional (since Ukai's *Record by itself*): `"auto_record": true | false | null`. Surasura's own Settings decide the
+option for Ukai: `true` on, `false` off; `null` or a missing field leaves it to Ukai's own setting. Ukai keeps the last
+answer it heard (also over a browser restart), shows its box as "set in Surasura" while it is `true` / `false`, and
+starts its back-off afresh when it turns `true`. No new call: Ukai asks `hello` on each popup (every 2 s while it is
+open), on its ⚙ page, and before sending a waiting subtitle.
+Since v5 also `"youtube_add"` the same way (§ *Surasura's say*). Since v6 also `"settings"`: both ways (§ *Both ways*,
+at the end); a v6 Ukai reads that and no longer locks its boxes.
+
 ## Pairing (replaces copying a token)
-`POST /v1/pair` (body `{"version": "<manifest version>"}`, no token) → `{"pair": "<id>", "code": "<4 digits>", "wait_s": 600}`;
-Surasura's window asks *Allow Ukai to send to Surasura?* and shows the same code. The extension shows the code and
-looks at `GET /v1/pair/<id>` about every second: `{"state": "waiting"}` · `{"state": "denied"}` (once) ·
+`POST /v1/pair` (body `{"version": "<manifest version>"}`, no token) → `{"pair": "<id>", "wait_s": 600}` (before v7
+also `"code"`: § *v7*); Surasura's window asks *Allow Ukai to send to Surasura?*. The extension looks at
+`GET /v1/pair/<id>` about every second: `{"state": "waiting"}` · `{"state": "denied"}` (once) ·
 `{"state": "allowed", "token": "<token>"}` (once; the extension keeps it as `X-Surasura-Token`) · `404` gone/expired ·
 `409` Surasura is asking about another extension · `403`. A new Allow replaces the pairing: the old token gets `401`,
 and the extension then offers Connect again.
@@ -76,6 +84,13 @@ new lines. Without `rev` Surasura closes the job only once every line has a clip
 
 `GET /v1/jobs` lists each job's `"rev": <int>` beside its `lines`.
 
+Ukai posts `done` in two more cases (no change to the call): after a **Stop** (or the tab gone) once it sent at least
+one clip of the episode, with every line not recorded in `failed` as `"stopped"` (or `"stopped (you left the tab)"`,
+`"stopped (the tab was closed)"`, `"stopped (the tab loaded a page Ukai didn't open)"`, `"stopped (the tab's recording ended by
+itself)"`, `"stopped (a video started in another tab)"`), so the cards come from the clips that arrived; and for an episode that **would not
+open 3 times** across runs, with every line `"couldn't open the episode (tried 3 times)"`. A Stop before any clip of an
+episode posts nothing: its lines stay listed.
+
 ## Optional in v1's POST /v1/online-subtitle
 `"cover": "<base64 JPEG or PNG, at most 400 KB>"` — the show's artwork as the page shows it. Surasura may ignore it.
 
@@ -98,3 +113,202 @@ episode of a title it posts (and may send it with each).
 ## A whole season
 No new call: the extension posts each episode with `POST /v1/online-subtitle`, one after another, slowest first
 (`503` → wait and retry). `show.season` and `show.episode` are numbers read from the player's own data.
+
+---
+
+# v4: the episode line (draft)
+
+`hello` answers `"contract": 4`. Ukai's popup shows one line for the video its tab is on, and its icon the %: the
+figures Surasura's own row shows for that episode, never counted in Ukai.
+
+## GET /v1/stats/<site>/<id>
+`<site>`: `netflix`, `disneyplus` or `youtube`; `<id>`: the video's id as Ukai sends it (Netflix's digits, Disney+'s
+id, YouTube's eleven characters). Carries `X-Surasura-Token`, as every paired call. Only the library open in Surasura
+is asked; nothing is generated or read anew for it.
+→ `200 {"ok": true, "in_library": false, "language": "ja"}` — not in the library.
+→ `200 {"ok": true, "in_library": true, "language": "ja", "pct": 72, "band": "warn", "score": "words", "new": 48,
+   "new_words": ["…"], "new_more": 38, "young_words": ["…"], "young_more": 0, "cards": 12, "fresh": true,
+   "why": null}`
+- `pct`: *% known* as the row shows it, rounded (`score` `"sentences"`: *Known sentences*); `null` with no figure.
+- `band`: its colour, `ok` · `warn` · `plain` (Surasura's bands).
+- `new`: *N new*; `null` while the figures aren't current (`fresh` false, `why` says why: no plan, stale) or the
+  episode is out of the learning order (`why` `"not in the learning order"`). `new_words`: at most 10, the episode's
+  most used first; `new_more` the rest.
+- `young_words`: the episode's words on cards still being learned in Anki, at most 10, most used first;
+  `young_more` the rest.
+- `cards`: the cards made from it (the row's ✓ count).
+- In v5 (no new contract number: fields a v4 Ukai ignores): `removed: true` with `in_library` false — the episode is in
+  Surasura's Removed (any site), its figures still given. `arrival: true` — the episode waits in New arrivals: `pct`
+  and `new` are New arrivals' own estimate (its N new if started next), `new_words` empty until it has a place.
+  `pending` — Surasura is still bringing it in, no figure yet (never a 0 %): `"transcript"` (an automatic add's
+  transcript still downloading; `in_library` true) or `"counting"` (in New arrivals, its estimate not come yet). Ukai
+  keeps a pending answer only briefly and asks again.
+→ `401` · `404` no such route (a Surasura before v4: Ukai shows no line) · `503` busy or no library open.
+
+---
+
+# v5: YouTube videos he opens (draft)
+
+`hello` answers `"contract": 5`. With *Add YouTube videos I open* on (Ukai's own box, off by default, or Surasura's say:
+§ *Surasura's say*), a YouTube video a tab opens goes to Surasura by itself, and Ukai reports once how long he watched
+it. Only a video whose **audio** YouTube's own page data names Japanese: its auto-caption (speech recognition) track's
+language, or its default audio track's. Japanese subtitles alone never qualify; a stream live now never does. Read
+from the page's own player data in the tab: no request of Ukai's. Only when the open library is Japanese (`GET
+/v1/stats/youtube/<id>`'s `language`) and the video isn't in it already (its `in_library`).
+
+## POST /v1/youtube with `"auto": true`
+v3's call, one more field: `{"schema": 1, "urls": ["https://www.youtube.com/watch?v=<11>"], "auto": true}` — exactly
+one video's watch link (no `list`), else `400`. The same switch and risk tick as v3 (`409` past them), the same
+downloader run (no video is downloaded). Surasura marks what it adds as Ukai's own.
+→ `200 {"ok": true, "queued": 1}` · `200 {"ok": true, "queued": 0, "removed": true}` — the video is in Surasura's
+Removed (his Remove, or the short watch below): nothing runs, and Ukai follows it as one it added: its watch report
+below can bring it back · `409` (also while Surasura's own say is Off, or its open library isn't Japanese) · `400` ·
+`401` · `503`.
+Ukai asks once per video: a `409` or an `in` (queued 0) is not asked again for a day; `removed` is asked at each open
+(each open is followed); `503` / not answering: the next open asks.
+
+## POST /v1/youtube/watched
+`{"schema": 1, "video": "<11>", "seconds": <seconds he watched: playing, no ad, heard>, "ended": true|false}` — once,
+when no tab shows a video Ukai follows (added by itself, or in Removed) any more: its page said he left it, or its tab
+closed or went to another site. `ended`: he watched it to its end.
+→ `200 {"ok": true, "removed": true|false, "why": null | "<the reason it stays>"}`, plus `"put_back": true` when a video
+in Removed came back: watched at least the same minutes (2 while the rule is off), or to its end, → Surasura's own Put
+back (undoable); a shorter watch leaves it in Removed, and nothing is ever removed again by an open. Surasura's rule (its own setting,
+2 minutes by default, 0 = never): watched less than that, not to the end, and nothing of his on it since it came in
+(moved, ordered, pinned, marked, mined, linked to cards; a video he added himself is never touched) → to Removed
+(undoable). `ended` is Surasura's *watched to the end*.
+→ `503` busy: no library open, or the video's transcript is still coming — Ukai sends it again at its next minute's
+look, for a day at most · `400` a body it can't take · `401` · `404` (an older Surasura): Ukai lets the report go.
+
+## POST /v1/watch-log
+Watch time, for a later immersion time in Surasura (nothing shown yet). `{"schema": 1, "sessions": [{"site":
+"youtube"|"netflix"|"disneyplus", "video": "<id as GET /v1/stats takes it>", "language": "ja", "start": <ms since 1970,
+the session's start>, "seconds": <watched: playing, no ad, heard>}]}` — 1 to 100 sessions, each of a video in the
+library's language (Japanese now: YouTube's audio by v5's rule, Netflix / Disney+ by a Japanese subtitle the page
+loaded or Japanese audio as Netflix's player says), whether or not it is in the library and whatever *Add YouTube videos
+I open* says; only while paired; a session under 10 s is not sent. Measured from the video element's own events (no
+timer); a session is sent once he leaves it, with anything else waiting, in one report.
+→ `200 {"ok": true, "kept": <n>, "skipped": <n>}` (a session of a language with no library there is let go; a session
+it can't take — a clock gone wrong, a bad id — is skipped, never the report's others) · `400` a body that isn't a report
+(another schema, no sessions, more than 100) · `401` · `503` busy: Ukai sends them again, waiting 1, 2, 4 … up to 60
+minutes between tries, a week at most. Surasura keeps one row per session (site, video and start: a report sent twice
+counts once), locally only, never in Send report. A session's word after Ukai ended it (its tab's last word late, a
+pause of hours) is its next part, its start a millisecond later: never written over the first.
+
+## Surasura's say
+`hello`'s optional `auto_record` (Record by itself) and `youtube_add` (Add YouTube videos I open), each `true` on,
+`false` off, `null` or missing: Ukai's own box decides. Ukai keeps the last answer it heard for each (also over a
+browser restart) and shows that box as "set in Surasura" while it is `true` / `false`.
+
+---
+
+# v6: both ways (draft)
+
+`hello` answers `"contract": 6`. Ukai's three options are one value on both sides: a change in Ukai shows in
+Surasura's Settings (the Ukai row), and a change there shows in Ukai. The newer change wins. Event-driven only: no
+timer and no new request of either side's own. Ukai compares at each `hello` it already makes (its popup, its ⚙ page,
+a subtitle waiting to go, a YouTube video opened while *Add YouTube videos I open* is on) and on two answers it asks
+for anyway, which carry the same `settings` since v6: `GET /v1/jobs` (each minute while *Record by itself* is on) and
+`GET /v1/stats/…` (a video tab's figures). It makes one post when its own change is the newer. A change made in
+Surasura while none of these happens reaches Ukai at the next one (opening Ukai's popup or ⚙ page is one).
+
+| Field | Ukai's box | Default in Ukai |
+| --- | --- | --- |
+| `badge` | % known on Ukai's icon | on |
+| `auto_record` | 🎬 Record by itself | off |
+| `youtube_add` | ▶ Add YouTube videos I open | off |
+
+## hello's `settings`
+`"settings": {"badge": {"value": true|false|null, "at": <ms>}, "auto_record": {…}, "youtube_add": {…}}`
+- `value`: Surasura's, `null` = Surasura has no say yet (In Ukai): Ukai's box stays as it is.
+- `at`: the time of that value's last change, ms since 1970 (one computer: both sides read the same clock). `0` = never
+  changed; a value set in Surasura before v6 counts as `1`.
+- Ukai keeps beside each box the time of its own last change (`0`: never changed since v6). Then, per field:
+  Surasura's `at` newer → Ukai takes its value (a `null` leaves the box) and its `at`; Ukai's newer → Ukai sends it
+  (below); the same → nothing.
+- v5's `auto_record` / `youtube_add` stay beside it for an older Ukai (they read only those). A v6 Ukai reads
+  `settings` instead: a v5 say it kept (`surasuraAuto` …) becomes its box's value, and the box is no longer locked.
+
+## POST /v1/settings
+Paired (`X-Surasura-Token`). Body: `{"schema": 1, "settings": {"<field>": {"value": true|false, "at": <ms>}, …}}` —
+only the fields whose change in Ukai is newer than Surasura's. A field Surasura doesn't know is let go.
+→ `200 {"ok": true, "settings": {…}}` — all three as Surasura keeps them now, `hello`'s shape. Surasura keeps a field
+only when its `at` is newer than its own (a time ahead of Surasura's clock is kept as now). Ukai takes the answer for
+each field it sent, so both end the same, also when Surasura's own change came in between.
+→ `400` a body it can't take (Ukai lets that change go: Surasura's value stands) · `401` · `503` busy, `404` (not
+expected: an older Surasura has no `settings` to compare with) — Ukai keeps its change and posts again a minute later
+at the earliest, at a `hello`.
+Ukai writes an answer only over a box whose change time is still the one it sent or read: a tick meanwhile wins and
+goes at the next `hello`.
+
+Offline: Ukai keeps its own change and its time, and sends it at the first `hello` Surasura answers.
+
+Older counterparts: a v6 Surasura with a v5 Ukai — the v5 fields as before (Surasura's say, and a value a newer Ukai
+sent); the v5 Ukai never posts. A v6 Ukai with a v5 Surasura — no `settings`: v5's say as before, nothing posted.
+
+---
+
+# v7: pairing without a code (draft)
+
+`hello` answers `"contract": 7`. Surasura knows Ukai by its extension id, not by a code the learner matches:
+
+- **Ukai's ids are pinned in Surasura** (`app/services/ukai_pairing.py` `ukai_ids()`: `DEV_ID` + `STORE_IDS`): the
+  id every unpacked Ukai has (fixed by the manifest's `"key"`, the public half of Ukai's key) and, once Ukai is
+  listed, each store's id. `"key"` is a public key, not a permission: it only fixes the id. The store zip
+  (`tools/pack.js`) leaves it out; a store gives its own id, added to Surasura's list at listing — a Surasura carrying
+  it must be out before that store's Ukai.
+- The key being public, any extension loaded unpacked (Developer mode) can claim the unpacked id: the card says so
+  (⚠ allow it only if you loaded it yourself and just pressed Connect). The learner's Allow stays the only gate.
+- `POST /v1/pair` from any other id (the `Origin`, `chrome-extension://<id>`) → `403 {"kind": "refused", "why":
+  "Surasura doesn't know this extension: if it is Ukai, update it, then press Connect again."}`, before any card.
+- From a pinned id → `{"pair": "<id>", "wait_s": 600}`: no `code`. The card asks once, *Allow 鵜 Ukai to send to
+  Surasura?*, naming where that Ukai came from. The rest (`GET /v1/pair/<id>`, the token, a new Allow replacing the
+  pairing, Forget) is as before.
+- A pairing kept from before v7 stays valid until *Forget Ukai* (the learner allowed it with the code).
+
+Older counterparts: a v7 Surasura with an older Ukai (no `"key"`: its id comes from its folder) — its pair ask gets the
+403 above, and its menu shows the words; a pairing it already has keeps working until Forget. A v7 Ukai has a new id:
+to the browser a new extension, so its local storage starts fresh (no token, no back-off, no watch-time log waiting;
+the three options come back from Surasura through v6's `settings` where Surasura has a say). It offers Connect: one
+Allow, which replaces the older pairing. A v7 Ukai with an older Surasura — the answer's `code` is not read; the older
+card still shows its code.
+
+---
+
+# v8: the YouTube risk OK from Ukai (draft)
+
+`hello` answers `"contract": 8`. Surasura's YouTube downloader asks once for *I understand the risks*
+(`youtube_risk_acknowledged`, its own setting); before v8 Ukai could only send the learner to Surasura for it. Now Ukai
+offers the same tick where he is — its ⚙ page (under YouTube) and the YouTube popup — reading and setting **Surasura's
+one setting**: Ukai keeps no copy of the value and no words of its own for it.
+
+## GET /v1/youtube/risk · POST /v1/youtube/risk
+Paired (`X-Surasura-Token`), as every call but `hello`: without a valid pairing `401` / `403`, nothing read or written.
+- `GET` → `200 {"ok": true, "ticked": true|false, "words": "<the tick's label>", "tip": "<its explanation>",
+  "note": null | "<one line: what it lets through>", "why": null | "<why Surasura would still refuse YouTube links>"}`.
+  `words` and `tip` are the downloader's own (the label and tooltip its window shows), `note` the tip's first "•" line:
+  Ukai shows them as sent, so both sides say the same. `why` is the words
+  `POST /v1/youtube`'s 409 would carry now (the tick missing, or the downloader off): `null` when links would be taken.
+- `POST` body `{"schema": 1, "ticked": true|false}` → the same answer, after setting it as the downloader's own window
+  does (compared and queued in one step; the same tick again writes nothing). Unticking is allowed (the window's ⋯
+  menu takes it back too).
+- `409 {"why", "kind": "refused"}` this Surasura has no YouTube downloader (Ukai shows no tick) · `400` a body it
+  can't take · `503` no window to keep it (Ukai keeps its box as it was).
+
+## POST /v1/youtube's 409 says which
+The 409 for a missing tick now has `"kind": "risk"` (the downloader off, a run already going, … stay `"refused"`): a v8
+Ukai then shows the tick in place instead of words that send him to Surasura. The words stay for an older Ukai.
+
+## What Ukai shows (UKAI-TIDY)
+- ⚙ page: the tick under YouTube while Surasura answers the `GET` (paired, running, v8), `note` under it (what the OK
+  is for); read again when the page comes back into view (no timer). Not paired: the popup's Connect box, on the page.
+- The YouTube popup: a button shows only when its press can do something — paired (else the Connect box is the one
+  step); `why` `null` (else its words). The tick not given: the tick, in place, with the buttons right below it, off
+  until it is ticked (what the OK is for stays in view; once offered it stays for that popup, ticked). *Send this video* also goes once the
+  video is in Surasura (`GET /v1/stats`' `in_library`; added with no press since v5) or was just sent;
+  *Send the whole playlist* stays.
+- A tick given in Ukai forgets the day-long skip of the videos Surasura refused (v5's automatic add): they are asked
+  again at their next open.
+
+Older counterparts: a v8 Ukai with an older Surasura — `GET /v1/youtube/risk` is `404`: no tick shown, the buttons as
+before (their press says why). A v8 Surasura with an older Ukai — the routes go unused; the 409's words as before.

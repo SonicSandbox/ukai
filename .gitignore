@@ -1,3 +1,6 @@
 node_modules/
 *.log
 dist/
+# Ukai's key's private half lives outside every repo; never a signed package either
+*.pem
+*.crx

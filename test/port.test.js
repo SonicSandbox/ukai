@@ -168,3 +168,47 @@ test('fetchRetry giving up forgets the kept port (a clip that never gets an answ
   assert.strictEqual(data.port, undefined);
   assert.ok(slept.length > 0, 'it gave up without trying again');
 });
+
+test('Surasura too slow to list its jobs: "busy" after the bound, never a wait for good (the mining box goes on)', async () => {
+  freshChrome();
+  let aborted = false;
+  const f = fakeNet({
+    27631: (url, opts) => (url.endsWith('/v1/hello') ? answer(200, { app: 'surasura', contract: 3 })
+      : new Promise(() => { if (opts && opts.signal) opts.signal.addEventListener('abort', () => { aborted = true; }); })),
+  });
+  assert.deepStrictEqual(await D.getJobs('t', f, 50), { status: 'busy' });
+  assert.ok(aborted, 'the request is aborted, not left open');
+});
+
+test('bounded: the answer when it comes, words when it does not', async () => {
+  assert.strictEqual(await D.bounded(Promise.resolve(3), 50, 'x'), 3);
+  await assert.rejects(D.bounded(new Promise(() => {}), 20, 'Ukai\'s background did not answer'), /background did not answer/);
+});
+
+test('the popup never waits on Ukai\'s background without a bound (a background that failed to load answers nothing)', () => {
+  for (const f of ['popup/popup.js', 'popup/mining.js', 'popup/pair.js', 'popup/probe.js']) {
+    const s = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert.ok(!/await\s+chrome\.runtime\.sendMessage/.test(s), f + ' awaits chrome.runtime.sendMessage with no bound');
+  }
+});
+
+// Surasura's Settings manage Record by itself too (hello's optional auto_record; CONTRACT.md § hello)
+test('hello keeps Surasura\'s say on Record by itself: true / false as sent, null when missing or not a yes/no', async () => {
+  const local = {};
+  freshChrome();
+  globalThis.chrome.storage.local = {
+    get: async (k) => (k in local ? { [k]: local[k] } : {}),
+    set: async (v) => { Object.assign(local, v); },
+  };
+  for (const [sent, kept] of [[true, true], [false, false], [undefined, null], [null, null], ['yes', null]]) {
+    const body = { app: 'surasura', contract: 3 };
+    if (sent !== undefined) body.auto_record = sent;
+    await D.hello(fakeNet({ 27631: () => answer(200, body) }));
+    assert.strictEqual(local.surasuraAuto, kept, JSON.stringify(sent));
+  }
+  // Surasura not answering: the last say heard is kept (no jobs wait while it is down anyway)
+  local.surasuraAuto = false;
+  await D.hello(fakeNet({}));
+  assert.strictEqual(local.surasuraAuto, false);
+  delete globalThis.chrome;
+});

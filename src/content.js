@@ -92,6 +92,61 @@
     }
   }
 
+  // Watch time (src/watch_log.js; CONTRACT.md v5 § POST /v1/watch-log): the seconds the episode plays here, heard, from
+  // the video's own events — no timer, nothing per frame — told to the background when the tab hides and once when he
+  // leaves it (another episode, the page gone). Only a Japanese one: a Japanese subtitle this page loaded for it, or
+  // (Netflix) Japanese audio as its player says, asked at the episode's start and again while unknown (3 at most). The
+  // background never counts a run's own tab.
+  const W = self.UkaiWatchLog;
+  let ws = null; // {id, start, m, audio, asks, cid, heard}
+  const mainVideo = () => Array.from(document.querySelectorAll('video'))
+    .sort((a, b) => b.videoWidth * b.videoHeight - a.videoWidth * a.videoHeight)[0] || null;
+  const wsJa = () => ws.audio === 'ja' || Array.from(tracks.values()).some((t) => t.videoId === ws.id && t.language === 'ja');
+  function wsHand(done) {
+    if (!ws) return;
+    const v = mainVideo();
+    if (!done && !wsJa()) { ws.m.mark(Date.now(), W.counting(v, false), v); return; } // (not known Japanese yet: its seconds wait)
+    const s = ws.m.take(Date.now(), !done && W.counting(v, false), v);
+    if ((s > 0 || done) && wsJa()) {
+      try {
+        chrome.runtime.sendMessage({ type: 'watched', site: S.site, video: ws.id, language: 'ja', start: ws.start, seconds: s, ended: false, done: !!done }).catch(() => {});
+      } catch (e) { /* Ukai reloaded: this page is cut off */ }
+    }
+    if (done) { if (ws.cid) pending.delete(ws.cid); ws = null; }
+  }
+  // Netflix's own audio track (no wait: an answer that never comes leaves it unknown); asked again at the episode's
+  // next `playing` while unknown (its player may not have it at the first event), three times at most
+  function wsAudio() {
+    if (S.site !== 'netflix' || !ws || ws.audio !== null || ws.asks >= 3 || pending.has(ws.cid)) return; // (one ask at a time)
+    const id = ws.id;
+    const cid = ws.cid = ++seq;
+    ws.asks++;
+    pending.set(cid, (r) => { if (ws && ws.id === id) ws.audio = P.normLang(String((r && r.result) || '')) || null; });
+    window.postMessage({ source: 'surasura-cmd', id: cid, op: 'audio' }, '*');
+  }
+  function wsSync() {
+    const id = currentId();
+    if (id === (ws && ws.id)) return;
+    wsHand(true);
+    if (!id) return;
+    ws = { id, start: Date.now(), m: W.meter(), audio: null, asks: 0, cid: 0, heard: null };
+    wsAudio();
+  }
+  function wsMedia(ev) {
+    const t = ev.target;
+    if (ev.type === 'volumechange' && ws && t && (!t.muted && t.volume > 0) === ws.heard) return; // (a slider's drag)
+    const v = mainVideo();
+    if (!v || t !== v) return;
+    wsSync();
+    if (!ws) return;
+    ws.heard = !v.muted && v.volume > 0;
+    if (ev.type === 'playing') wsAudio();
+    ws.m.mark(Date.now(), W.counting(v, false), v);
+  }
+  for (const name of W.EVENTS) document.addEventListener(name, wsMedia, true); // (media events don't bubble)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') wsHand(false); });
+  window.addEventListener('pagehide', () => wsHand(true));
+
   window.addEventListener('message', (ev) => {
     if (ev.source === window && ev.data && ev.data.source === 'surasura-reply') {
       const f = pending.get(ev.data.id);
@@ -150,14 +205,52 @@
     return tr ? Array.from(tr.cues.values()).sort((a, b) => a[0] - b[0]) : null;
   }
 
+  // Record by itself: what to press, on the page of the window Ukai opened (the background sends it, and `null` to take
+  // it away once the press came). A bar of its own, outside the page's styles.
+  function notice(text) {
+    const old = document.getElementById('ukai-notice');
+    if (old) old.remove();
+    if (!text) return;
+    const host = document.createElement('div');
+    host.id = 'ukai-notice';
+    host.style.cssText = 'all:initial;position:fixed;top:0;left:0;right:0;z-index:2147483647';
+    const bar = document.createElement('div');
+    bar.textContent = text;
+    bar.style.cssText = 'margin:12px auto;max-width:720px;padding:12px 16px;border-radius:10px;background:#1a1203;' +
+      'color:#f5b73b;border:2px solid #f5b73b;font:600 15px/1.45 "Segoe UI",system-ui,sans-serif;text-align:center';
+    host.attachShadow({ mode: 'closed' }).appendChild(bar);
+    document.documentElement.appendChild(host);
+  }
+
+  // his last click or key in this page: only the browser's own (trusted) events, never the walk's player commands. The
+  // background asks when the page's address changes during a run: a move right after one is his (src/background.js)
+  let input = null;
+  const hand = (e) => { if (e.isTrusted) input = Date.now(); };
+  window.addEventListener('pointerdown', hand, true);
+  window.addEventListener('keydown', hand, true);
+
   chrome.runtime.onMessage.addListener((m, _s, reply) => {
     if (m && m.type === 'getState') reply(state());
+    else if (m && m.type === 'lastInput') reply({ ago: input === null ? null : Date.now() - input });
+    else if (m && m.type === 'notice') { notice(m.text); reply({ ok: true }); }
     else if (m && m.type === 'getCues') reply({ cues: cuesOf(m.key) });
-    else if (m && m.type === 'player') { callPage(m.op, m.args).then(reply); return true; }
+    else if (m && m.type === 'player') {
+      if (m.op === 'hideUi') notice(null); // the notice is outside the page's body: never in a clip
+      callPage(m.op, m.args).then(reply);
+      return true;
+    }
     else if (m && m.type === 'getMeta') { callPage('meta').then((r) => { if (r.error) log('meta not available:', r.error); reply({ meta: r.result || null, error: r.error || null }); }); return true; }
     else if (m && m.type === 'getCover') { getCover().then(reply); return true; }
     return false;
   });
 
   log('content script ready on', location.hostname);
+  // a new page in this tab (this script runs once per page, top frame only; a page the back button brings back whole
+  // runs it no more, so that is told too): the background tells a page a run's walk opened from one it did not, in the
+  // tab a run is using (src/background.js docStarted)
+  const docStart = (restored) => {
+    try { chrome.runtime.sendMessage({ type: 'docStart', url: location.href, restored }).catch(() => {}); } catch (e) { /* Ukai reloaded */ }
+  };
+  docStart(false);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) docStart(true); });
 })();

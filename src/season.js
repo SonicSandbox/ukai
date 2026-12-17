@@ -1,6 +1,6 @@
 // EXPERIMENTAL season walk (Netflix): walk the same tab through each episode of the season, let the player load
 // the subtitle track in the wanted language, and post each episode. Pure logic over `env` (fakeable in tests).
-// env = {navigate(url), getState(), getCues(key), getMeta(), getCover(), pause(), play(), mute(on),
+// env = {navigate(url), settled(ok)? (an episode's opening is over), getState(), getCues(key), getMeta(), getCover(), pause(), play(), mute(on),
 //        build(state, track, cues, meta, cover) -> payload, post(payload) -> {status, why?},
 //        sleep, now, shouldStop, onProgress}
 (function (root) {
@@ -73,13 +73,15 @@
       for (let i = 0; i < n; i++) {
         const ep = opts.episodes[i];
         if (env.shouldStop()) throw STOP;
-        if (env.tabAlive && !(await env.tabAlive())) { status = 'ended'; message = 'Ukai\'s window was closed, so the season walk stopped.'; break; }
+        if (env.tabAlive && !(await env.tabAlive())) { status = 'ended'; message = 'The tab was closed, so the season walk stopped.'; break; }
         env.onProgress({ kind: 'season', i: i + 1, n, title: ep.title || 'episode ' + ep.seq, done: results.filter((r) => r.ok).length });
         try {
           const found = await loadEpisode(ep, opts, env, (attempt) => env.onProgress({
             kind: 'season', i: i + 1, n, title: (ep.title || 'episode ' + ep.seq) + ` (reloading, try ${attempt + 1})`,
             done: results.filter((r) => r.ok).length,
           }));
+          // the opening is over: the tab's address moving after this is his, not the site's redirect
+          if (env.settled) await Promise.resolve().then(() => env.settled(!!found.ok)).catch(() => {});
           if (!found.ok) { results.push({ id: ep.id, ok: false, why: found.why }); continue; }
           await env.sleep(1500); // let the file finish arriving
           const s = await env.getState();
