@@ -1,4 +1,6 @@
-// U-5: the popup's words on a YouTube page, after "Send this video to Surasura".
+// U-5: the popup's words on a YouTube page, after "Send this video to Surasura"; and (UKAI-TIDY) which of its buttons
+// show at all: only one whose press can do something — paired, Surasura's YouTube risk OK given (else that tick, in
+// place: CONTRACT.md v8), not refused for another reason, and this video's only while it isn't in Surasura yet.
 const test = require('node:test');
 const assert = require('node:assert');
 const vm = require('node:vm');
@@ -9,17 +11,35 @@ const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const { makeDom, loadHint, words, hintOf } = require('./fakedom.js');
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 
-// popup/popup.js on a YouTube tab, with Surasura answering `answer` to POST /v1/youtube; `stored`: chrome.storage.local
-// (`onPost` changes it as the real postYoutube does on a 401: the token removed, lostToken written)
-async function pressSend(url, answer, stored = { token: 'T' }, onPost = () => {}) {
+const VIDEO = 'https://www.youtube.com/watch?v=abcDEF12345';
+const LIST = 'https://www.youtube.com/watch?v=abcDEF12345&list=PLabcdefghij123';
+// Surasura's answer to GET /v1/youtube/risk: its own downloader's words (sent, never Ukai's copy)
+const RISK_WORDS = 'I understand the risks';
+const RISK_TIP = 'Downloading from YouTube can hit rate limits: for your own study only.';
+const TICKED = { status: 'ok', ticked: true, words: RISK_WORDS, tip: RISK_TIP, why: null };
+const UNTICKED = Object.assign({}, TICKED, { ticked: false, why: 'Surasura\'s YouTube downloader needs your OK first' });
+
+// popup/popup.js on a YouTube tab. `stored`: chrome.storage.local; `answer`: Surasura's to POST /v1/youtube (`onPost`
+// changes `stored` as the real postYoutube does on a 401: the token removed, lostToken written); `risk`: its answer
+// to the risk read, or a function (ticked) -> the answer to a read (undefined) or a set; `stats`: the episode line's
+// figures (the background's 'stats' answer), or null
+async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = { token: 'T' }, onPost = () => {}, risk = TICKED, stats = null } = {}) {
   const { document, els } = makeDom();
   let needed = 0;
+  const sent = [], riskAsks = [], storageListeners = [];
   const ctx = {
-    document, console, Promise, Object, JSON, URL, setTimeout: () => {}, fetch: async () => { throw new Error('no network'); },
+    document, console, Promise, Object, JSON, URL, setTimeout: () => {}, clearTimeout: () => {}, fetch: async () => { throw new Error('no network'); },
     chrome: {
-      runtime: { id: 'x', sendMessage: async () => null, openOptionsPage: () => {} },
+      runtime: {
+        id: 'x', openOptionsPage: () => {},
+        sendMessage: async (m) => { sent.push(m); return m.type === 'stats' && stats ? { status: 'ok', stats } : null; },
+      },
       tabs: { query: async () => [{ id: 1, url }] },
-      storage: { local: { get: async (k) => Object.fromEntries([].concat(k).filter((x) => x in stored).map((x) => [x, stored[x]])) }, session: { get: async () => ({}), set: async () => {} } },
+      storage: {
+        local: { get: async (k) => Object.fromEntries([].concat(k).filter((x) => x in stored).map((x) => [x, stored[x]])) },
+        session: { get: async () => ({}), set: async () => {} },
+        onChanged: { addListener: (fn) => storageListeners.push(fn) },
+      },
     },
     initPair: () => ({ need: () => { needed++; } }),
   };
@@ -27,25 +47,42 @@ async function pressSend(url, answer, stored = { token: 'T' }, onPost = () => {}
   vm.createContext(ctx);
   loadHint(ctx);
   vm.runInContext(read('src/youtube.js'), ctx, { filename: 'youtube.js' });
-  ctx.SurasuraDelivery = { postYoutube: async () => { onPost(stored); return answer; } };
+  vm.runInContext(read('src/stats.js'), ctx, { filename: 'stats.js' });
+  ctx.SurasuraDelivery = {
+    bounded: (p) => p,
+    postYoutube: async () => { onPost(stored); return answer; },
+    youtubeRisk: async (token, _f, ticked) => { riskAsks.push([token, ticked]); return typeof risk === 'function' ? risk(ticked) : risk; },
+  };
   vm.runInContext(read('popup/popup.js'), ctx, { filename: 'popup.js' });
   await settle();
-  const btn = els.yt.children.find((b) => b.tagName === 'button');
-  await btn.onclick();
-  const m = els.msg;
-  // the message is one short line, its details behind a ?
-  return { msg: { textContent: words(m.children[0]), hint: hintOf(m.children[0]), className: m.className }, needed };
+  const buttons = () => els.yt.children.filter((b) => b.tagName === 'button' && !b.hidden);
+  const tickRow = () => els.yt.children.find((c) => c.tagName === 'label');
+  const whyLine = () => els.yt.children.find((c) => c.tagName === 'p');
+  const msg = () => ({ textContent: words(els.msg.children[0]), hint: hintOf(els.msg.children[0]), className: els.msg.className });
+  // a change of the token, as chrome.storage tells it (paired meanwhile, or a 401 took it)
+  const tokenChanged = async (value) => {
+    if (value) stored.token = value; else delete stored.token;
+    for (const fn of storageListeners) fn({ token: { newValue: value } });
+    await settle();
+  };
+  return { els, buttons, tickRow, whyLine, msg, sent, riskAsks, tokenChanged, needed: () => needed };
+}
+
+async function pressSend(url, answer, stored = { token: 'T' }, onPost = () => {}) {
+  const p = await openPopup(url, { answer, stored, onPost });
+  await p.buttons()[0].onclick();
+  return { msg: p.msg(), needed: p.needed() };
 }
 
 test('ok: it says where the videos arrive, and no longer "a second press starts it again" (Surasura refuses it now)', async () => {
-  const { msg } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'ok', queued: 1 });
+  const { msg } = await pressSend(VIDEO, { status: 'ok', queued: 1 });
   assert.strictEqual(msg.textContent, '✓ Sent to Surasura');
   assert.strictEqual(msg.hint, 'It reads the video in the background; the videos arrive in New arrivals (a playlist can take a few minutes).');
   assert.strictEqual(msg.className, 'ok');
 });
 
 test('a second press while the first run goes on: Surasura\'s 409 is shown as it says it', async () => {
-  const { msg } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'refused', why: 'already reading these links' });
+  const { msg } = await pressSend(VIDEO, { status: 'refused', why: 'already reading these links' });
   assert.strictEqual(msg.textContent, '✗ Surasura said no');
   assert.strictEqual(msg.hint, 'already reading these links');
 });
@@ -53,21 +90,123 @@ test('a second press while the first run goes on: Surasura\'s 409 is shown as it
 const lose = (s) => { delete s.token; s.lostToken = true; }; // a 401 for the token Ukai had
 
 test('badtoken for a token Surasura no longer knows: "any more", and the Connect box comes up', async () => {
-  const { msg, needed } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'badtoken' }, { token: 'T' }, lose);
+  const { msg, needed } = await pressSend(VIDEO, { status: 'badtoken' }, { token: 'T' }, lose);
   assert.strictEqual(msg.textContent, '🔗 Surasura doesn\'t know Ukai any more: press Connect');
   assert.strictEqual(msg.className, 'bad');
   assert.strictEqual(needed, 1);
 });
 
-// Sonic on #22: "any more" only after a lost token; before any pairing, not connected yet
-test('badtoken before any pairing (no token, none lost): "Not connected to Surasura yet", and the Connect box comes up', async () => {
-  const { msg, needed } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'badtoken' }, {});
-  assert.strictEqual(msg.textContent, '🔗 Not connected: press Connect');
-  assert.strictEqual(msg.className, 'bad');
-  assert.strictEqual(needed, 1);
+// UKAI-TIDY: no Send before any pairing — the Connect box above is the one step (a Send there could only say so)
+test('not paired (no token, or one lost): no Send at all, nothing asked of Surasura; paired meanwhile, they come', async () => {
+  for (const stored of [{}, { lostToken: true }]) {
+    const p = await openPopup(LIST, { stored });
+    assert.deepStrictEqual(p.buttons(), [], 'no Send while not paired');
+    assert.strictEqual(p.els.yt.hidden, true, 'an empty box is not drawn');
+    assert.deepStrictEqual(p.riskAsks, [], 'nothing asked without a token');
+    await p.tokenChanged('T'); // he pressed Connect and Allow
+    assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura', 'Send the whole playlist']);
+    assert.strictEqual(p.els.yt.hidden, false);
+  }
 });
 
-test('badtoken with a token lost earlier and no pairing since: still "any more"', async () => {
-  const { msg } = await pressSend('https://www.youtube.com/watch?v=abcDEF12345', { status: 'badtoken' }, { lostToken: true });
-  assert.strictEqual(msg.textContent, '🔗 Surasura doesn\'t know Ukai any more: press Connect');
+// Sonic (2026-12-17): "Send this video" beside "✓ Already in Surasura" is redundant — videos are added with no press
+test('a video in Surasura shows no "Send this video", the whole playlist\'s stays', async () => {
+  const stats = { in_library: true, language: 'ja', pct: 72, band: 'warn', score: 'words', new: 48, new_words: [], new_more: 0, young_words: [], young_more: 0, cards: 0, fresh: true, why: null };
+  const p = await openPopup(LIST, { stats });
+  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send the whole playlist']);
+  const only = await openPopup(VIDEO, { stats });
+  assert.deepStrictEqual(only.buttons(), []);
+  assert.strictEqual(only.els.yt.hidden, true, 'nothing left to press: no empty box');
+  // still coming in (an automatic add's transcript downloading): in Surasura already, nothing to send
+  const coming = await openPopup(VIDEO, { stats: { in_library: true, language: 'ja', pending: 'transcript', cards: 0 } });
+  assert.deepStrictEqual(coming.buttons(), []);
+});
+
+test('a video not in Surasura: the line says so with no Send of its own (one place to send: the button)', async () => {
+  const p = await openPopup(VIDEO, { stats: { in_library: false, language: 'ja' } });
+  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura']);
+  const line = p.els.stats.children[0];
+  assert.strictEqual(line.className, 'line muted');
+  assert.strictEqual(line.textContent, 'Not in Surasura');
+  assert.ok(!line.children.some((c) => c.tagName === 'a'), 'no second Send on the line');
+});
+
+test('a video just sent: its button goes (a second press could only be refused while it runs)', async () => {
+  const p = await openPopup(LIST);
+  await p.buttons()[0].onclick();
+  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send the whole playlist']);
+});
+
+// Sonic (2026-12-17): the YouTube risk OK settable from Ukai — one setting, Surasura's own; the tick in place
+test('Surasura\'s risk OK not given: its tick shows in place with Surasura\'s own words, no Send until it is given', async () => {
+  let held = false;
+  const p = await openPopup(LIST, { risk: (ticked) => {
+    if (typeof ticked === 'boolean') held = ticked;
+    return held ? TICKED : UNTICKED;
+  } });
+  assert.deepStrictEqual(p.buttons(), [], 'a Send would only be refused');
+  const row = p.tickRow();
+  assert.strictEqual(row.hidden, false);
+  const [box, label] = row.children;
+  assert.strictEqual(box.type, 'checkbox');
+  assert.strictEqual(box.checked, false);
+  assert.strictEqual(label.textContent, RISK_WORDS, 'Surasura\'s words, not a copy of Ukai\'s');
+  assert.strictEqual(hintOf(row), RISK_TIP);
+  box.checked = true;
+  await box.onchange();
+  assert.deepStrictEqual(p.riskAsks.at(-1), ['T', true], 'set in Surasura, with the token');
+  assert.strictEqual(held, true);
+  assert.strictEqual(p.tickRow().hidden, true);
+  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura', 'Send the whole playlist']);
+  // the videos Surasura refused for it today are asked again at their next open
+  assert.ok(p.sent.some((m) => m.type === 'riskTicked'));
+});
+
+test('a tick Surasura didn\'t take is undone in the box and says why; the Send stays away', async () => {
+  for (const [status, text] of [['offline', '⏳ Surasura isn\'t running'], ['busy', '⏳ Surasura is busy: try again in a moment'], ['rejected', '✗ Surasura didn\'t take it']]) {
+    const p = await openPopup(VIDEO, { risk: (ticked) => (ticked === undefined ? UNTICKED : { status, why: 'no' }) });
+    const box = p.tickRow().children[0];
+    box.checked = true;
+    await box.onchange();
+    assert.strictEqual(box.checked, false);
+    assert.strictEqual(p.msg().textContent, text);
+    assert.deepStrictEqual(p.buttons(), []);
+    assert.ok(!p.sent.some((m) => m.type === 'riskTicked'));
+  }
+});
+
+test('the OK taken back in Surasura after the popup opened: the refused send brings the tick, no words of "go to Surasura"', async () => {
+  let ask = 0;
+  const p = await openPopup(VIDEO, { answer: { status: 'refused', why: 'needs your OK: open Surasura', risk: true }, risk: () => (ask++ ? UNTICKED : TICKED) });
+  await p.buttons()[0].onclick();
+  assert.strictEqual(p.tickRow().hidden, false);
+  assert.deepStrictEqual(p.buttons(), []);
+  assert.ok(!(p.els.msg && p.els.msg.children.length), 'the tick says it: no "open Surasura" words');
+});
+
+test('Surasura refusing YouTube for another reason (its downloader off): its words instead of a Send that would fail', async () => {
+  const off = Object.assign({}, TICKED, { why: 'Surasura\'s YouTube downloader is off: turn on YouTube transcripts in Settings → Content.' });
+  const p = await openPopup(LIST, { risk: off });
+  assert.deepStrictEqual(p.buttons(), []);
+  assert.strictEqual(p.tickRow().hidden, true);
+  assert.strictEqual(p.whyLine().hidden, false);
+  assert.strictEqual(p.whyLine().textContent, off.why);
+  // no downloader at all (409)
+  const none = await openPopup(VIDEO, { risk: { status: 'refused', why: 'This Surasura has no YouTube downloader.' } });
+  assert.deepStrictEqual(none.buttons(), []);
+  assert.strictEqual(none.whyLine().textContent, 'This Surasura has no YouTube downloader.');
+});
+
+test('an older Surasura (no risk call), or none answering: the buttons as before (their press says why)', async () => {
+  for (const status of ['unsupported', 'offline', 'busy']) {
+    const p = await openPopup(VIDEO, { risk: { status } });
+    assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura'], status);
+    assert.strictEqual(p.tickRow().hidden, true);
+  }
+});
+
+test('a token Surasura no longer knows, found by the risk read: no Send, the Connect box comes up', async () => {
+  const p = await openPopup(VIDEO, { risk: { status: 'badtoken' } });
+  assert.deepStrictEqual(p.buttons(), []);
+  assert.strictEqual(p.needed(), 1);
 });

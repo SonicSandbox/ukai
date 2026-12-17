@@ -53,9 +53,38 @@ async function showBadge() {
   el('badgeLabel').replaceChildren(document.createTextNode('% known on Ukai\'s icon'), Q.mark(BADGE));
 }
 el('badge').onchange = () => ticked('badge', el('badge').checked);
+// Surasura's YouTube risk OK (CONTRACT.md v8): its own setting, read and set over the pairing — Ukai keeps no copy, and
+// the box's words and ? are Surasura's own downloader's. Shown only while Surasura answers for it (paired, running, v8);
+// read again whenever this page comes back into view (no timer).
+const RISK_SAME = '\nThe same tick as Surasura\'s YouTube downloader: change it here or there.';
+async function showRisk() {
+  const { token } = await chrome.storage.local.get('token');
+  const r = token ? await self.SurasuraDelivery.youtubeRisk(token, fetch).catch(() => null) : null;
+  if (!r || r.status !== 'ok') { el('riskRow').hidden = true; return; }
+  el('risk').checked = r.ticked;
+  el('riskLabel').replaceChildren(document.createTextNode(r.words), Q.mark((r.tip || '') + RISK_SAME));
+  el('riskRow').hidden = false;
+}
+el('risk').onchange = async () => {
+  const want = el('risk').checked;
+  el('risk').disabled = true;
+  const { token } = await chrome.storage.local.get('token');
+  const r = await self.SurasuraDelivery.youtubeRisk(token, fetch, want).catch(() => null);
+  el('risk').disabled = false;
+  if (r && r.status === 'ok') {
+    el('risk').checked = r.ticked;
+    el('riskMsg').replaceChildren();
+    if (r.ticked) chrome.runtime.sendMessage({ type: 'riskTicked' }).catch(() => {}); // refused adds asked again
+    return;
+  }
+  el('risk').checked = !want; // not kept: the box says what Surasura holds
+  el('riskMsg').replaceChildren(document.createTextNode(r && r.status === 'offline' ? '⏳ Surasura isn\'t running' : '✗ Surasura didn\'t take it'),
+    ...(r && r.why ? [Q.mark(r.why)] : []));
+};
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') showRisk(); });
 chrome.storage.onChanged.addListener((ch) => {
   if ('badge' in ch) showBadge();
-  if ('token' in ch) show(); // paired, or a 401 removed it
+  if ('token' in ch) { show(); showRisk(); } // paired, or a 401 removed it
   if ('autoRecord' in ch || 'surasuraAuto' in ch) showAuto();
   if ('youtubeAdd' in ch || 'surasuraYoutube' in ch) showYoutube();
 });
@@ -86,4 +115,5 @@ show();
 showBadge();
 showAuto();
 showYoutube();
+showRisk();
 self.SurasuraDelivery.hello(fetch).catch(() => null); // Surasura's say, fresh (the change above redraws the box)

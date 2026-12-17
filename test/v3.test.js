@@ -43,9 +43,46 @@ test('postYoutube: ok, 409 words, 401', async () => {
   D.keepPort(27631); // Surasura already found there (U-2)
   const f = (status, body) => async () => ({ status, json: async () => body });
   assert.deepStrictEqual(await D.postYoutube('t', ['u'], f(200, { ok: true, queued: 1 })), { status: 'ok', queued: 1 });
-  assert.deepStrictEqual(await D.postYoutube('t', ['u'], f(409, { ok: false, why: 'downloader is off' })), { status: 'refused', why: 'downloader is off' });
+  assert.deepStrictEqual(await D.postYoutube('t', ['u'], f(409, { ok: false, why: 'downloader is off', kind: 'refused' })), { status: 'refused', why: 'downloader is off', risk: false });
+  // v8: only the risk tick missing says so (the popup then offers that tick in place)
+  assert.deepStrictEqual(await D.postYoutube('t', ['u'], f(409, { ok: false, why: 'needs your OK', kind: 'risk' })), { status: 'refused', why: 'needs your OK', risk: true });
   assert.strictEqual((await D.postYoutube('t', ['u'], f(401, {}))).status, 'badtoken');
   assert.strictEqual((await D.postYoutube('t', ['u'], async () => { throw new Error('x'); })).status, 'offline');
+});
+
+// v8: the YouTube risk tick, Surasura's own setting, read and set over the pairing (Ukai keeps no copy)
+test('youtubeRisk reads and sets Surasura\'s tick with the token, and takes its words from the answer', async () => {
+  D.keepPort(27631);
+  const asked = [];
+  const answer = { ok: true, ticked: true, words: 'I understand the risks', tip: 'Rate limits; your own study only.', why: null };
+  const f = (status, body) => async (url, opts) => { asked.push([url, opts]); return { status, json: async () => body }; };
+  assert.deepStrictEqual(await D.youtubeRisk('t', f(200, answer)),
+    { status: 'ok', ticked: true, words: 'I understand the risks', tip: 'Rate limits; your own study only.', why: null });
+  assert.strictEqual(asked[0][0], 'http://127.0.0.1:27631/v1/youtube/risk');
+  assert.strictEqual(asked[0][1].method, undefined, 'a read is a GET');
+  assert.strictEqual(asked[0][1].headers['X-Surasura-Token'], 't');
+  await D.youtubeRisk('t', f(200, answer), true);
+  assert.strictEqual(asked[1][1].method, 'POST');
+  assert.deepStrictEqual(JSON.parse(asked[1][1].body), { schema: 1, ticked: true });
+  assert.strictEqual(asked[1][1].headers['X-Surasura-Token'], 't');
+  await D.youtubeRisk('t', f(200, answer), false);
+  assert.deepStrictEqual(JSON.parse(asked[2][1].body), { schema: 1, ticked: false });
+  // `why`: Surasura would still refuse YouTube (its downloader off): said, never a Send that fails
+  const off = await D.youtubeRisk('t', f(200, Object.assign({}, answer, { why: 'the downloader is off' })));
+  assert.strictEqual(off.why, 'the downloader is off');
+});
+
+test('youtubeRisk: no downloader, an older Surasura, busy, a refused token, no answer, a body that isn\'t the contract\'s', async () => {
+  D.keepPort(27631);
+  const f = (status, body) => async () => ({ status, json: async () => body });
+  assert.deepStrictEqual(await D.youtubeRisk('t', f(409, { ok: false, why: 'no downloader', kind: 'refused' })), { status: 'refused', why: 'no downloader' });
+  assert.strictEqual((await D.youtubeRisk('t', f(404, {}))).status, 'unsupported');
+  assert.strictEqual((await D.youtubeRisk('t', f(503, { ok: false }))).status, 'busy');
+  assert.strictEqual((await D.youtubeRisk('t', f(200, { ok: true, ticked: 'yes', words: 'x' }))).status, 'busy');
+  assert.strictEqual((await D.youtubeRisk('t', f(200, { ok: true, ticked: true }))).status, 'busy', 'no words: nothing to show');
+  assert.strictEqual((await D.youtubeRisk('t', f(401, {}))).status, 'badtoken');
+  D.keepPort(27631);
+  assert.strictEqual((await D.youtubeRisk('t', async () => { throw new Error('x'); })).status, 'offline');
 });
 
 // ---- season walk with a fake player / tab ----

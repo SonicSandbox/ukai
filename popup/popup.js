@@ -24,7 +24,9 @@ function toBackground(msg, ms) {
 const bgWhy = (e) => String((e && e.message) || e) + '. ' + RELOAD;
 
 // the message under the form: short words, the details behind a ?
+let titleWarn = false; // the message is the form's "check the title" (nothing to check once the send's parts go)
 function say(text, cls, hint) {
+  titleWarn = false;
   const m = $('msg');
   m.hidden = false;
   m.className = cls || '';
@@ -32,31 +34,25 @@ function say(text, cls, hint) {
 }
 
 // The episode line (CONTRACT.md v4): Surasura's own figures for this tab's video, one line, its words behind the ?;
-// "Not in Surasura · Send" when it isn't there (Send: this page's own send). Nothing while Surasura doesn't answer,
-// isn't connected, or is too old for it. Asked through the background: the same figures as the icon's mark.
-let statsSend = null;
+// "Not in Surasura" when it isn't there (its Send is the box's own button below: one place for it). Nothing while
+// Surasura doesn't answer, isn't connected, or is too old for it. Asked through the background: the same figures as
+// the icon's mark. `statsHeard(stats or null)`: the box below hears it — its Send goes once the video is in Surasura.
 let statsAgain = null; // while Surasura is still bringing the video in or counting it: the line asks again
+let statsHeard = () => {};
 const STATS_AGAIN_MS = 10000;
-async function showStats(sendFn) {
-  if (sendFn !== undefined) statsSend = sendFn;
+async function showStats() {
   if (statsAgain !== null) { clearTimeout(statsAgain); statsAgain = null; }
   const box = $('stats');
   let r = null;
   try { r = await toBackground({ type: 'stats', tabId: tab.id, url: tab.url, fresh: true }, 8000); } catch (e) { /* nothing shown */ }
-  if (!r || r.status !== 'ok') { box.hidden = true; return; }
+  if (!r || r.status !== 'ok') { box.hidden = true; statsHeard(null); return; }
   const s = r.stats;
+  statsHeard(s);
   const p = document.createElement('p');
   p.className = 'line';
   if (!s.in_library && !s.removed) {
-    p.classList.add('muted');
-    const words = document.createElement('span');
-    words.append('Not in Surasura');
-    if (statsSend) {
-      const a = Object.assign(document.createElement('a'), { href: '#', textContent: 'Send' });
-      a.onclick = (e) => { e.preventDefault(); statsSend(); };
-      words.append(' · ', a);
-    }
-    p.append(words);
+    p.className = 'line muted';
+    p.append(Object.assign(document.createElement('span'), { textContent: 'Not in Surasura' }));
   } else {
     const P = self.UkaiStats.parts(s);
     // in his Removed: its figures still (a real watch brings it back, Surasura's rule), said first (PROVISIONAL words)
@@ -102,7 +98,7 @@ async function init() {
   const none = (text, hint) => {
     $('none').hidden = false;
     $('none').replaceChildren(Q.line(text, hint, 'muted'));
-    showStats(null); // (not awaited: nothing here waits on Surasura's figures; no Send without a subtitle)
+    showStats(); // (not awaited: nothing here waits on Surasura's figures)
   };
   if (!st) {
     const onSite = /:\/\/[^/]*(netflix\.com|disneyplus\.com)\//.test(tab.url || '');
@@ -121,7 +117,15 @@ async function init() {
       'Turned them on before installing Ukai? Reload the page.');
   }
   $('found').hidden = false;
-  showStats(send);
+  // in Surasura already: the send's parts go (nothing to send), the season walk stays (its other episodes may not be)
+  let inLib = false;
+  const fit = () => {
+    $('sendParts').hidden = inLib;
+    $('found').hidden = inLib && $('seasonBtn').hidden;
+    if (inLib && titleWarn) $('msg').hidden = true;
+  };
+  statsHeard = (s) => { inLib = !!(s && s.in_library); fit(); };
+  showStats();
   // his episode: sending it comes first; the mining box (episodes waiting, the last run) goes under the form
   if (!(mining && mining.own)) $('main').after($('mining'));
   for (const t of st.tracks) {
@@ -150,8 +154,12 @@ async function init() {
       `(about ${Math.ceil(meta.episodes.length * 25 / 60)} min), then comes back here. Leave it open and don't click in it; ` +
       'other tabs and windows are fine.';
     $('seasonBtn').onclick = () => startSeason(meta);
+    fit();
   }
-  if (!i.title) say('⚠ No title from the player yet: check it', '', 'Move the mouse over the video and the player shows it.');
+  if (!i.title && !inLib) {
+    say('⚠ No title from the player yet: check it', '', 'Move the mouse over the video and the player shows it.');
+    titleWarn = true;
+  }
   $('send').onclick = send;
 }
 
@@ -228,18 +236,22 @@ async function startSeason(m) {
   if (mining) mining.refresh(); // the running line and its Stop
 }
 
-// YouTube: only hands links to Surasura (POST /v1/youtube); nothing is recorded there.
+// YouTube: only hands links to Surasura (POST /v1/youtube); nothing is recorded there. A button shows only when its
+// press can do something: paired (else the Connect box above is the one step), Surasura's YouTube risk OK given (else
+// that tick shows here, in place: CONTRACT.md v8, Surasura's own setting and words), Surasura not refusing YouTube
+// for another reason (its words instead), and — for this video's — not in Surasura already, nor just sent.
 async function initYoutube() {
   const l = self.SurasuraYoutube.parse(tab.url || '');
   if (!l.video && !l.playlist) return false;
   const box = $('yt');
-  box.hidden = false;
+  let token = (await chrome.storage.local.get('token')).token || null;
+  let risk = null; // the risk tick as Surasura answered (D.youtubeRisk), or null: not asked / no answer
+  let inLib = false;
   const btn = (text, urls) => {
     const b = document.createElement('button');
     b.textContent = text;
     b.onclick = async () => {
       b.disabled = true;
-      const { token } = await chrome.storage.local.get('token');
       const r = await D.postYoutube(token, urls, fetch);
       // "any more" only for a token Surasura refused (a 401 writes lostToken first); before any pairing: not yet
       const lost = r.status === 'badtoken' && !!(await chrome.storage.local.get('lostToken')).lostToken;
@@ -254,15 +266,65 @@ async function initYoutube() {
         rejected: ['✗ Surasura didn\'t take it', 'bad', r.why],
       }[r.status];
       if (r.status === 'badtoken') self.ukaiPair.need();
-      say(...words);
-      if (r.status === 'ok') $('stats').hidden = true; // on its way: never "Not in Surasura · Send" meanwhile
       b.disabled = false;
+      if (r.status === 'refused' && r.risk) { await readRisk(); return draw(); } // its OK taken back meanwhile: the tick, here
+      say(...words);
+      if (r.status === 'ok') { $('stats').hidden = true; b.sent = true; draw(); } // on its way: never "Not in Surasura" meanwhile
     };
     box.appendChild(b);
     return b;
   };
+  // Surasura's risk tick, in place: its words and its ? as Surasura's own downloader shows them
+  const tick = Object.assign(document.createElement('input'), { type: 'checkbox' });
+  const tickWords = document.createElement('span');
+  const tickRow = Object.assign(document.createElement('label'), { className: 'check' });
+  const whyLine = Object.assign(document.createElement('p'), { className: 'line muted' });
+  box.append(tickRow, whyLine);
+  tick.onchange = async () => {
+    tick.disabled = true;
+    const r = await D.youtubeRisk(token, fetch, tick.checked);
+    tick.disabled = false;
+    if (r.status === 'ok') {
+      risk = r;
+      if (r.ticked) chrome.runtime.sendMessage({ type: 'riskTicked' }).catch(() => {}); // refused adds asked again
+    } else {
+      tick.checked = !tick.checked;
+      if (r.status === 'badtoken') self.ukaiPair.need();
+      say(...({ offline: ['⏳ Surasura isn\'t running', 'bad'], busy: ['⏳ Surasura is busy: try again in a moment', 'bad'] }[r.status]
+        || ['✗ Surasura didn\'t take it', 'bad', r.why]));
+    }
+    draw();
+  };
   const video = l.video ? btn('Send this video to Surasura', [l.video]) : null;
-  showStats(video ? () => video.onclick() : null); // the line's Send: this button's own press
-  if (l.playlist) btn('Send the whole playlist', [l.playlist]);
+  const playlist = l.playlist ? btn('Send the whole playlist', [l.playlist]) : null;
+  async function readRisk() {
+    risk = token ? await D.youtubeRisk(token, fetch).catch(() => null) : null;
+    if (risk && risk.status === 'badtoken') { token = null; self.ukaiPair.need(); }
+  }
+  function draw() {
+    const ok = risk && risk.status === 'ok';
+    const askTick = !!token && ok && !risk.ticked;
+    const why = token && ((ok && risk.ticked && risk.why) || (risk && risk.status === 'refused' && risk.why)) || null;
+    const blocked = !token || askTick || !!why;
+    if (askTick) {
+      tickWords.textContent = risk.words;
+      tick.checked = false;
+      tickRow.replaceChildren(tick, tickWords, ...(risk.tip ? [Q.mark(risk.tip)] : []));
+    }
+    tickRow.hidden = !askTick;
+    whyLine.textContent = why || '';
+    whyLine.hidden = !why;
+    if (video) video.hidden = blocked || inLib || !!video.sent;
+    if (playlist) playlist.hidden = blocked || !!playlist.sent;
+    box.hidden = [tickRow, whyLine, video, playlist].every((x) => !x || x.hidden);
+  }
+  statsHeard = (s) => { inLib = !!(s && s.in_library); draw(); };
+  chrome.storage.onChanged.addListener((ch) => { // paired meanwhile (the Connect box above), or a 401 took the token
+    if (!('token' in ch)) return;
+    token = ch.token.newValue || null;
+    readRisk().then(draw);
+  });
+  await Promise.all([readRisk(), showStats()]); // drawn once both are known: no button that shows, then goes
+  draw();
   return true;
 }

@@ -138,9 +138,12 @@ Not yet tried against a live account.
 
 ### YouTube
 
-On a watch page the popup offers **Send this video to Surasura**, and on a playlist (or a watch page inside one) **Send
-the whole playlist**. Only the link goes to `POST /v1/youtube`; nothing is recorded or downloaded here. If Surasura
-answers 409, its words are shown.
+On a watch page the popup offers **Send this video to Surasura** (until the video is in Surasura), and on a playlist (or
+a watch page inside one) **Send the whole playlist**. Only the link goes to `POST /v1/youtube`; nothing is recorded or
+downloaded here. If Surasura answers 409, its words are shown. A button shows only when its press can do something:
+connected, and Surasura would take it. Before Surasura's YouTube risk OK is given, the popup shows that tick in its
+place, with Surasura's own words; ticking it there is ticking it in Surasura (one setting, not a copy). The same tick
+is on Ukai's settings page ⚙, under YouTube, while Surasura answers for it.
 
 **Add YouTube videos I open** *(an option in Ukai's settings ⚙, off by default; the same in Surasura's Settings, as
 Record by itself)*: a video you open whose audio YouTube's own page data says is Japanese (its

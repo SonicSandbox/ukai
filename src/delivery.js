@@ -488,8 +488,38 @@
     let j = null;
     try { j = await r.json(); } catch (e) { /* ignore */ }
     if (r.status === 200 && j && j.ok) return Object.assign({ status: 'ok', queued: j.queued }, auto ? { removed: j.removed === true } : {});
-    if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no' };
+    // `risk`: only the downloader's risk tick is missing (v8): the popup offers that tick in place
+    if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no', risk: !!(j && j.kind === 'risk') };
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
+  }
+
+  // The YouTube risk tick (CONTRACT.md v8, GET / POST /v1/youtube/risk): Surasura's own setting, read and set over the
+  // pairing; Ukai keeps no copy. `ticked` undefined: read it; true / false: set it.
+  // -> {status: 'ok', ticked, words, tip, why} (the downloader's own words; `why`: why a send would still be refused, or
+  //    null) | {status: 'refused', why} (409: no downloader) | busy | offline | badtoken | unsupported (an older Surasura)
+  async function youtubeRisk(token, fetchFn, ticked) {
+    const d = await door(fetchFn);
+    if (!d) return { status: 'offline' };
+    const opts = typeof ticked === 'boolean'
+      ? { method: 'POST', headers: hdr(token, { 'Content-Type': 'application/json' }), body: JSON.stringify({ schema: 1, ticked }) }
+      : { headers: hdr(token), cache: 'no-store' };
+    let r;
+    try {
+      r = await bounded(fetchFn(d.url + '/v1/youtube/risk', opts), STATS_MS, 'late');
+    } catch (e) {
+      if (e && e.message === 'late') return { status: 'busy' };
+      await losePort(d.port);
+      return { status: 'offline' };
+    }
+    if (r.status === 401) { await forgetToken(token); return { status: 'badtoken' }; }
+    if (r.status === 404) return { status: 'unsupported' };
+    let j = null;
+    try { j = await bounded(r.json(), STATS_MS, 'late'); } catch (e) { /* ignore */ }
+    if (r.status === 200 && j && j.ok && typeof j.ticked === 'boolean' && typeof j.words === 'string') {
+      return { status: 'ok', ticked: j.ticked, words: j.words, tip: typeof j.tip === 'string' ? j.tip : '', why: typeof j.why === 'string' ? j.why : null };
+    }
+    if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no' };
+    return { status: 'busy' };
   }
 
   // The one report when he leaves a video Ukai follows (CONTRACT.md v5, POST /v1/youtube/watched):
@@ -538,7 +568,7 @@
     return { status: 'rejected', why: (j && j.why) || 'HTTP ' + r.status };
   }
 
-  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, postWatched, postWatchLog, SYNC };
+  const api = { WAITS, PORTS, HELLO_MS, JOBS_MS, bounded, keptPort, keepPort, hello, forgetToken, pairAsk, pairClaim, post, deliver, flush, keyOf, fitQueue, byteSize, MAX_QUEUE_BYTES, buildPayload, getJobs, STATS_MS, getStats, postClip, postDone, postYoutube, youtubeRisk, postWatched, postWatchLog, SYNC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SurasuraDelivery = api;
 })(typeof self !== 'undefined' ? self : globalThis);

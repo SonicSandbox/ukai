@@ -10,6 +10,8 @@
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
+/* `hidden` always hides, also on an element whose class gives it a display (label.check, p.line) */
+[hidden] { display: none !important; }
 html, body { background: var(--bg); color: var(--ink); }
 body { font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; margin: 0; }
 

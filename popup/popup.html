@@ -6,6 +6,9 @@
   body{width:360px}
   #stats p{margin:0 0 8px}
   .band-ok{color:var(--ok)} .band-warn{color:var(--warn)}
+  /* the season walk stays a plain button beside Send (its own box since the send's parts are wrapped) */
+  #found > #seasonBtn{background:var(--raised);border-color:var(--line-hi);color:var(--ink)}
+  #found > #seasonBtn:hover{background:var(--raised);border-color:var(--accent)}
   /* probe:start */
   #probeOut img,#probeOut audio{width:100%;margin-top:4px}
   /* probe:end */
@@ -19,6 +22,7 @@
 <div id="main">
   <div id="none" hidden></div>
   <section id="found" hidden>
+    <div id="sendParts">
     <label>Subtitle track <select id="track"></select></label>
     <label>Title <input id="title"></label>
     <label>Show <input id="show" placeholder="(empty for a film)"></label>
@@ -26,6 +30,7 @@
     <label>Episode <input id="episode" type="number" min="0"></label></div>
     <div id="detected" class="muted"></div>
     <button id="send">Send to Surasura</button>
+    </div>
     <button id="seasonBtn" hidden></button>
   </section>
   <div id="msg" hidden></div>

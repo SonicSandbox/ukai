@@ -272,3 +272,41 @@ to the browser a new extension, so its local storage starts fresh (no token, no 
 the three options come back from Surasura through v6's `settings` where Surasura has a say). It offers Connect: one
 Allow, which replaces the older pairing. A v7 Ukai with an older Surasura — the answer's `code` is not read; the older
 card still shows its code.
+
+---
+
+# v8: the YouTube risk OK from Ukai (draft)
+
+`hello` answers `"contract": 8`. Surasura's YouTube downloader asks once for *I understand the risks*
+(`youtube_risk_acknowledged`, its own setting); before v8 Ukai could only send the learner to Surasura for it. Now Ukai
+offers the same tick where he is — its ⚙ page (under YouTube) and the YouTube popup — reading and setting **Surasura's
+one setting**: Ukai keeps no copy of the value and no words of its own for it.
+
+## GET /v1/youtube/risk · POST /v1/youtube/risk
+Paired (`X-Surasura-Token`), as every call but `hello`: without a valid pairing `401` / `403`, nothing read or written.
+- `GET` → `200 {"ok": true, "ticked": true|false, "words": "<the tick's label>", "tip": "<its explanation>",
+  "why": null | "<why Surasura would still refuse YouTube links>"}`. `words` and `tip` are the downloader's own (the
+  label and tooltip its window shows): Ukai shows them as sent, so both sides say the same. `why` is the words
+  `POST /v1/youtube`'s 409 would carry now (the tick missing, or the downloader off): `null` when links would be taken.
+- `POST` body `{"schema": 1, "ticked": true|false}` → the same answer, after setting it as the downloader's own window
+  does (compared and queued in one step; the same tick again writes nothing). Unticking is allowed (the window's ⋯
+  menu takes it back too).
+- `409 {"why", "kind": "refused"}` this Surasura has no YouTube downloader (Ukai shows no tick) · `400` a body it
+  can't take · `503` no window to keep it (Ukai keeps its box as it was).
+
+## POST /v1/youtube's 409 says which
+The 409 for a missing tick now has `"kind": "risk"` (the downloader off, a run already going, … stay `"refused"`): a v8
+Ukai then shows the tick in place instead of words that send him to Surasura. The words stay for an older Ukai.
+
+## What Ukai shows (UKAI-TIDY)
+- ⚙ page: the tick under YouTube while Surasura answers the `GET` (paired, running, v8); read again when the page
+  comes back into view (no timer).
+- The YouTube popup: a button shows only when its press can do something — paired (else the Connect box is the one
+  step); the tick given (else the tick, in place); `why` `null` (else its words). *Send this video* also goes once the
+  video is in Surasura (`GET /v1/stats`' `in_library`; added with no press since v5) or was just sent;
+  *Send the whole playlist* stays.
+- A tick given in Ukai forgets the day-long skip of the videos Surasura refused (v5's automatic add): they are asked
+  again at their next open.
+
+Older counterparts: a v8 Ukai with an older Surasura — `GET /v1/youtube/risk` is `404`: no tick shown, the buttons as
+before (their press says why). A v8 Surasura with an older Ukai — the routes go unused; the 409's words as before.

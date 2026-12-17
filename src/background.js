@@ -553,6 +553,9 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
         globalThis.UKAI_DEBUG && console.log('[surasura] youtube add:', m.video, r);
         return { ok: true, did: r };
       }
+      // The YouTube risk OK just given in Ukai (its popup or ⚙ page): the videos Surasura refused for it today are asked
+      // again at their next open (Add YouTube videos I open's day-long skip forgotten; one already in is then just 'in')
+      case 'riskTicked': await ytEnv.locked(() => ytEnv.set('ytSkip', {})); return { ok: true };
       // A Japanese video's seconds (a content script, top frame only; src/watch_log.js): when its tab hides and once
       // when he leaves it (`done`). Into the watch-time log, and a YouTube video Ukai follows its seconds; never a run's
       // own tab (the walk plays lines for clips: not his watching).

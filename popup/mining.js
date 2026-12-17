@@ -123,12 +123,9 @@ async function initMining(tab, st) {
     }
     if (startErr) parts.push(Q.line(startErr[0], startErr[1], 'bad'));
     if (res) parts.push(resultRow(res));
-    if (j.status === 'badtoken') {
-      // never hidden: a token Surasura no longer knows would leave episodes waiting with nothing said
-      if (self.ukaiPair) self.ukaiPair.need(); // the Connect box at the top asks again
-      parts.push(Q.line('🔗 Surasura doesn\'t know Ukai: press Connect above', 'Episodes may be waiting for clips.', 'bad'));
-      return say(parts, key);
-    }
+    // not paired, or a token Surasura no longer knows: the Connect box at the top says it (and asks again) — one line
+    // for it, never a second one here
+    if (j.status === 'badtoken' && self.ukaiPair) self.ukaiPair.need();
     if (j.status !== 'ok' || !j.jobs.length) {
       if (parts.length) say(parts, key);
       else hide();
