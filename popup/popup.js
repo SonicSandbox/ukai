@@ -314,15 +314,15 @@ async function initYoutube() {
   const back = l.video ? document.createElement('button') : null;
   if (back) {
     back.textContent = '↩ Put back';
-    back.dataset.hint = 'Back from Surasura\'s Removed: Undo there sends it back.';
+    back.dataset.hint = 'Back from Surasura\'s Removed. Undo in Surasura sends it back.';
     back.onclick = async () => {
       back.disabled = true;
       const r = await D.putBack(token, new URL(l.video).searchParams.get('v'), fetch).catch(() => ({ status: 'busy' }));
       back.disabled = false;
       if (r.status === 'badtoken') self.ukaiPair.need();
       say(...({
-        ok: ['↩ Put back in Surasura', 'ok', 'Out of Removed, where it was. Undo in Surasura sends it back.'],
-        refused: ['✗ Not in Surasura\'s Removed any more', 'bad', r.why],
+        ok: ['↩ Put back in Surasura', 'ok', 'Back where it was before you removed it. Undo in Surasura sends it back.'],
+        refused: ['✗ Already out of Removed', 'bad', r.why],
         offline: ['⏳ Surasura isn\'t running', 'bad'],
         busy: ['⏳ Surasura is busy: try again in a moment', 'bad'],
         badtoken: ['🔗 Not connected: press Connect', 'bad'],

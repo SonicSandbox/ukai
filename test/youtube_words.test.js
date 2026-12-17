@@ -340,7 +340,7 @@ test('↩ Put back refused (put back or purged meanwhile): its words, and the li
     back: { status: 'refused', why: 'This video isn\'t in Surasura\'s Removed any more.' } });
   const before = asks;
   await p.buttons()[0].onclick();
-  assert.strictEqual(p.msg().textContent, '✗ Not in Surasura\'s Removed any more');
+  assert.strictEqual(p.msg().textContent, '✗ Already out of Removed');
   assert.strictEqual(p.msg().hint, 'This video isn\'t in Surasura\'s Removed any more.');
   assert.ok(asks > before, 'what Surasura holds now');
 });
