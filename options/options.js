@@ -57,9 +57,12 @@ el('badge').onchange = () => ticked('badge', el('badge').checked);
 // the box's words and ? are Surasura's own downloader's. Shown only while Surasura answers for it (paired, running, v8);
 // read again whenever this page comes back into view (no timer).
 const RISK_SAME = '\nThe same tick as Surasura\'s YouTube downloader: change it here or there.';
+let riskAsk = 0; // only the latest read or set applies (a slow read never undoes a tick)
 async function showRisk() {
-  const { token } = await chrome.storage.local.get('token');
+  const mine = ++riskAsk;
+  const { token } = await chrome.storage.local.get('token').catch(() => ({}));
   const r = token ? await self.SurasuraDelivery.youtubeRisk(token, fetch).catch(() => null) : null;
+  if (mine !== riskAsk) return;
   if (!r || r.status !== 'ok') { el('riskRow').hidden = true; return; }
   el('risk').checked = r.ticked;
   el('riskLabel').replaceChildren(document.createTextNode(r.words), Q.mark((r.tip || '') + RISK_SAME));
@@ -68,7 +71,8 @@ async function showRisk() {
 el('risk').onchange = async () => {
   const want = el('risk').checked;
   el('risk').disabled = true;
-  const { token } = await chrome.storage.local.get('token');
+  riskAsk++;
+  const { token } = await chrome.storage.local.get('token').catch(() => ({}));
   const r = await self.SurasuraDelivery.youtubeRisk(token, fetch, want).catch(() => null);
   el('risk').disabled = false;
   if (r && r.status === 'ok') {
@@ -77,7 +81,8 @@ el('risk').onchange = async () => {
     if (r.ticked) chrome.runtime.sendMessage({ type: 'riskTicked' }).catch(() => {}); // refused adds asked again
     return;
   }
-  el('risk').checked = !want; // not kept: the box says what Surasura holds
+  el('risk').checked = !want; // not kept (or not known): then the box reads what Surasura holds
+  showRisk();
   el('riskMsg').replaceChildren(document.createTextNode(r && r.status === 'offline' ? '⏳ Surasura isn\'t running' : '✗ Surasura didn\'t take it'),
     ...(r && r.why ? [Q.mark(r.why)] : []));
 };

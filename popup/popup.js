@@ -40,11 +40,14 @@ function say(text, cls, hint) {
 let statsAgain = null; // while Surasura is still bringing the video in or counting it: the line asks again
 let statsHeard = () => {};
 const STATS_AGAIN_MS = 10000;
+let statsAsk = 0; // only the latest ask's answer is drawn (a slow one never undoes a newer)
 async function showStats() {
   if (statsAgain !== null) { clearTimeout(statsAgain); statsAgain = null; }
   const box = $('stats');
+  const mine = ++statsAsk;
   let r = null;
   try { r = await toBackground({ type: 'stats', tabId: tab.id, url: tab.url, fresh: true }, 8000); } catch (e) { /* nothing shown */ }
+  if (mine !== statsAsk) return;
   if (!r || r.status !== 'ok') { box.hidden = true; statsHeard(null); return; }
   const s = r.stats;
   statsHeard(s);
@@ -233,6 +236,7 @@ async function startSeason(m) {
   } catch (e) { return fail(bgWhy(e)); }
   if (!r || !r.ok) return fail((r && r.why) || 'no answer');
   $('found').hidden = true;
+  statsHeard = () => {}; // the walk runs: a later answer of the line never brings the form back
   if (mining) mining.refresh(); // the running line and its Stop
 }
 
@@ -267,7 +271,11 @@ async function initYoutube() {
       }[r.status];
       if (r.status === 'badtoken') self.ukaiPair.need();
       b.disabled = false;
-      if (r.status === 'refused' && r.risk) { await readRisk(); return draw(); } // its OK taken back meanwhile: the tick, here
+      if (r.status === 'refused' && r.risk) { // its OK taken back meanwhile: the tick, here (its words if it can't be read)
+        await readRisk();
+        draw();
+        if (!tickRow.hidden) return;
+      }
       say(...words);
       if (r.status === 'ok') { $('stats').hidden = true; b.sent = true; draw(); } // on its way: never "Not in Surasura" meanwhile
     };
@@ -282,7 +290,8 @@ async function initYoutube() {
   box.append(tickRow, whyLine);
   tick.onchange = async () => {
     tick.disabled = true;
-    const r = await D.youtubeRisk(token, fetch, tick.checked);
+    const r = await D.youtubeRisk(token, fetch, tick.checked).catch(() => ({ status: 'busy' }));
+    riskAsk++; // a read sent before this set is older than it
     tick.disabled = false;
     if (r.status === 'ok') {
       risk = r;
@@ -292,16 +301,23 @@ async function initYoutube() {
       if (r.status === 'badtoken') self.ukaiPair.need();
       say(...({ offline: ['⏳ Surasura isn\'t running', 'bad'], busy: ['⏳ Surasura is busy: try again in a moment', 'bad'] }[r.status]
         || ['✗ Surasura didn\'t take it', 'bad', r.why]));
+      await readRisk(); // the box then shows what Surasura holds (a set that landed late included)
     }
     draw();
   };
   const video = l.video ? btn('Send this video to Surasura', [l.video]) : null;
   const playlist = l.playlist ? btn('Send the whole playlist', [l.playlist]) : null;
+  let riskAsk = 0; // only the latest read applies (a set meanwhile makes it older)
   async function readRisk() {
-    risk = token ? await D.youtubeRisk(token, fetch).catch(() => null) : null;
+    const mine = ++riskAsk;
+    const got = token ? await D.youtubeRisk(token, fetch).catch(() => null) : null;
+    if (mine !== riskAsk) return;
+    risk = got;
     if (risk && risk.status === 'badtoken') { token = null; self.ukaiPair.need(); }
   }
+  let ready = false;
   function draw() {
+    if (!ready) return;
     const ok = risk && risk.status === 'ok';
     const askTick = !!token && ok && !risk.ticked;
     const why = token && ((ok && risk.ticked && risk.why) || (risk && risk.status === 'refused' && risk.why)) || null;
@@ -317,6 +333,9 @@ async function initYoutube() {
     if (video) video.hidden = blocked || inLib || !!video.sent;
     if (playlist) playlist.hidden = blocked || !!playlist.sent;
     box.hidden = [tickRow, whyLine, video, playlist].every((x) => !x || x.hidden);
+    // the first button shown is the main one (the accent), also when this video's went
+    const first = [video, playlist].find((b) => b && !b.hidden);
+    for (const b of [video, playlist]) if (b) b.className = b === first ? 'primary' : '';
   }
   statsHeard = (s) => { inLib = !!(s && s.in_library); draw(); };
   chrome.storage.onChanged.addListener((ch) => { // paired meanwhile (the Connect box above), or a 401 took the token
@@ -324,7 +343,9 @@ async function initYoutube() {
     token = ch.token.newValue || null;
     readRisk().then(draw);
   });
-  await Promise.all([readRisk(), showStats()]); // drawn once both are known: no button that shows, then goes
+  // drawn once both are known (no button that shows, then goes); a line that fails to draw never holds the buttons back
+  await Promise.all([readRisk(), showStats().catch(() => statsHeard(null))]);
+  ready = true;
   draw();
   return true;
 }

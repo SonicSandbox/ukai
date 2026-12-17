@@ -210,3 +210,25 @@ test('a token Surasura no longer knows, found by the risk read: no Send, the Con
   assert.deepStrictEqual(p.buttons(), []);
   assert.strictEqual(p.needed(), 1);
 });
+
+test('the only button left is the main one: "Send the whole playlist" takes the accent once this video\'s goes', async () => {
+  const stats = { in_library: true, language: 'ja', pct: 72, band: 'warn', score: 'words', new: 1, new_words: [], new_more: 0, young_words: [], young_more: 0, cards: 0, fresh: true, why: null };
+  const p = await openPopup(LIST, { stats });
+  assert.strictEqual(p.buttons()[0].className, 'primary');
+  const both = await openPopup(LIST);
+  assert.deepStrictEqual(both.buttons().map((b) => b.className), ['primary', '']);
+});
+
+test('a tick whose answer never came: the box reads again what Surasura holds (a set that landed late shows as ticked)', async () => {
+  let held = false, sets = 0;
+  const p = await openPopup(VIDEO, { risk: (ticked) => {
+    if (typeof ticked === 'boolean') { sets++; held = ticked; return { status: 'busy' }; } // written, the answer late
+    return held ? TICKED : UNTICKED;
+  } });
+  const box = p.tickRow().children[0];
+  box.checked = true;
+  await box.onchange();
+  assert.strictEqual(sets, 1);
+  assert.strictEqual(p.tickRow().hidden, true, 'Surasura holds it: no tick offered again');
+  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura']);
+});
