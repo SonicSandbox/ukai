@@ -856,3 +856,9 @@ test('Chrome started afresh: every video Ukai follows is left, so its report goe
   assert.strictEqual(local.ytAuto[V].left, true);
   assert.strictEqual(await Y.restarted(env), false, 'nothing open: nothing written');
 });
+
+test('the risk OK given in Ukai forgets the day-long skip: the refused videos are asked again at their next open', async () => {
+  const bg = background({ local: { token: 'T', youtubeAdd: true, ytSkip: { [V]: Date.now() } } });
+  assert.deepStrictEqual(await bg.send({ type: 'riskTicked' }), { ok: true });
+  assert.deepStrictEqual(bg.chrome.storage.local.o.ytSkip, {});
+});

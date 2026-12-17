@@ -32,7 +32,7 @@ async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = {
     chrome: {
       runtime: {
         id: 'x', openOptionsPage: () => {},
-        sendMessage: async (m) => { sent.push(m); return m.type === 'stats' && stats ? { status: 'ok', stats } : null; },
+        sendMessage: async (m) => { sent.push(m); return m.type === 'stats' && stats ? (typeof stats === 'function' ? stats() : { status: 'ok', stats }) : null; },
       },
       tabs: { query: async () => [{ id: 1, url }] },
       storage: {
@@ -53,6 +53,7 @@ async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = {
     postYoutube: async () => { onPost(stored); return answer; },
     youtubeRisk: async (token, _f, ticked) => { riskAsks.push([token, ticked]); return typeof risk === 'function' ? risk(ticked) : risk; },
   };
+  document.getElementById('yt').hidden = true; // as popup.html has it
   vm.runInContext(read('popup/popup.js'), ctx, { filename: 'popup.js' });
   await settle();
   const buttons = () => els.yt.children.filter((b) => b.tagName === 'button' && !b.hidden);
@@ -248,4 +249,42 @@ test('the token can\'t be read (the extension reloaded under the popup): read as
   assert.ok(p.sent.some((m) => m.type === 'stats'), 'the rest of the popup still ran');
   assert.deepStrictEqual(p.buttons(), [], 'no Send: nothing to send it with');
   assert.deepStrictEqual(p.riskAsks, []);
+});
+
+// the races the reviews found (session 1, R1-R2): each answer applies only while it is the newest
+const later = () => { let done; const p = new Promise((r) => { done = r; }); return Object.assign(p, { done }); };
+const answers = (...list) => { const asks = list.slice(); return () => asks.shift(); }; // each ask takes the next answer
+
+test('drawn once both first answers are in: the figures first never show a Send before the tick is known', async () => {
+  const risk = later();
+  const p = await openPopup(LIST, { risk: answers(risk), stats: { in_library: false, language: 'ja' } });
+  assert.strictEqual(p.els.yt.hidden, true, 'nothing yet: the risk OK not known');
+  risk.done(UNTICKED);
+  await settle();
+  assert.strictEqual(p.els.yt.hidden, false);
+  assert.strictEqual(p.tickRow().hidden, false);
+  assert.deepStrictEqual(p.usable(), []);
+});
+
+test('an older risk read answering after a newer one never puts the older state back', async () => {
+  const first = later();
+  const p = await openPopup(VIDEO, { risk: answers(first, TICKED) });
+  await p.tokenChanged('T'); // a second read, answered at once: ticked
+  first.done(UNTICKED); // the first, answering last
+  await settle();
+  assert.deepStrictEqual(p.usable().map((b) => b.textContent), ['Send this video to Surasura']);
+});
+
+test('a read sent while the tick was being set, answering after the set, never undoes the tick', async () => {
+  const set = later(), read = later();
+  const p = await openPopup(VIDEO, { risk: answers(UNTICKED, set, read) });
+  const box = p.tickRow().children[0];
+  box.checked = true;
+  const ticking = box.onchange();
+  await p.tokenChanged('T'); // a read goes out meanwhile
+  set.done(TICKED);
+  await ticking;
+  read.done(UNTICKED); // it answers last, with what Surasura held before the set
+  await settle();
+  assert.deepStrictEqual(p.usable().map((b) => b.textContent), ['Send this video to Surasura']);
 });

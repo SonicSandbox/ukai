@@ -396,7 +396,7 @@ async function showNotice(tabId) {
   }
 }
 
-const OWN = new Set(['runLog', 'docStart', 'pair', 'forgetToken', 'muteTab', 'startHere', 'tabAlive', 'captureLive', 'runEnded', 'settled', 'openFailed', 'openOk', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab', 'stats', 'ytOpened', 'watched']);
+const OWN = new Set(['runLog', 'docStart', 'pair', 'forgetToken', 'muteTab', 'startHere', 'tabAlive', 'captureLive', 'runEnded', 'settled', 'openFailed', 'openOk', 'content', 'send', 'status', 'startBatch', 'page', 'navigate', 'closeTab', 'stats', 'ytOpened', 'watched', 'riskTicked']);
 
 // Only a tab Ukai opened itself, or the one he lent with his press for the run on now, may be recorded, un-muted,
 // muted, paged or navigated (never another of his tabs).
