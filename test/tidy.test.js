@@ -118,6 +118,7 @@ function optionsPage({ local = { token: 'T' }, risk = RISK, status = 200, down =
   const dom = makeDom();
   const posts = [], sent = [], docListeners = {};
   let held = risk && risk.ticked;
+  let staleGet = null; // a read held back until this promise settles, then answering what Surasura held before
   const answer = (code, body) => ({ ok: code === 200, status: code, json: async () => body });
   const fetchFn = async (url, opts = {}) => {
     if (down) throw new TypeError('Failed to fetch');
@@ -130,6 +131,12 @@ function optionsPage({ local = { token: 'T' }, risk = RISK, status = 200, down =
         held = JSON.parse(opts.body).ticked;
       }
       if (!risk) return answer(404, {});
+      if (staleGet && opts.method !== 'POST') {
+        const [wait, was] = staleGet;
+        staleGet = null;
+        await wait;
+        return answer(200, Object.assign({}, risk, { ticked: was, why: was ? null : risk.why }));
+      }
       return answer(200, Object.assign({}, risk, { ticked: held, why: held ? null : risk.why }));
     }
     return answer(404, {});
@@ -146,7 +153,7 @@ function optionsPage({ local = { token: 'T' }, risk = RISK, status = 200, down =
   vm.createContext(ctx);
   loadHint(ctx);
   for (const f of ['src/delivery.js', 'src/stats.js', 'options/options.js']) vm.runInContext(read(f), ctx, { filename: f });
-  return { els: dom.els, posts, sent, docListeners, setRisk: (r) => { held = r; } };
+  return { els: dom.els, posts, sent, docListeners, setRisk: (r) => { held = r; }, staleNextGet: (wait) => { staleGet = [wait, held]; } };
 }
 
 test('⚙: Surasura\'s risk tick, with its own words and ?, set from here as Surasura\'s one setting', async () => {
@@ -195,4 +202,18 @@ test('⚙: changed in Surasura meanwhile: the box reads it again when the page c
   await settle();
   assert.strictEqual(p.els.risk.checked, true);
   assert.ok(!/setInterval\(|setTimeout\(\s*showRisk/.test(read('options/options.js')));
+});
+
+test('⚙: a read that set out while a tick was being set, answering after it, never puts the old state back', async () => {
+  const p = optionsPage();
+  await settle();
+  let release;
+  p.staleNextGet(new Promise((r) => { release = r; }));
+  p.els.risk.checked = true;
+  const setting = p.els.risk.onchange();
+  p.docListeners.visibilitychange(); // he looked away and back while the set ran: a read goes out
+  await setting;
+  release();
+  await settle();
+  assert.strictEqual(p.els.risk.checked, true, 'the set\'s answer is the newer');
 });

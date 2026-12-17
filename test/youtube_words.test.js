@@ -23,7 +23,7 @@ const UNTICKED = Object.assign({}, TICKED, { ticked: false, why: 'Surasura\'s Yo
 // changes `stored` as the real postYoutube does on a 401: the token removed, lostToken written); `risk`: its answer
 // to the risk read, or a function (ticked) -> the answer to a read (undefined) or a set; `stats`: the episode line's
 // figures (the background's 'stats' answer), or null
-async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = { token: 'T' }, onPost = () => {}, risk = TICKED, stats = null } = {}) {
+async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = { token: 'T' }, onPost = () => {}, risk = TICKED, stats = null, getFails = false } = {}) {
   const { document, els } = makeDom();
   let needed = 0;
   const sent = [], riskAsks = [], storageListeners = [];
@@ -36,7 +36,7 @@ async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = {
       },
       tabs: { query: async () => [{ id: 1, url }] },
       storage: {
-        local: { get: async (k) => Object.fromEntries([].concat(k).filter((x) => x in stored).map((x) => [x, stored[x]])) },
+        local: { get: async (k) => getFails ? Promise.reject(new Error('Extension context invalidated.')) : Object.fromEntries([].concat(k).filter((x) => x in stored).map((x) => [x, stored[x]])) },
         session: { get: async () => ({}), set: async () => {} },
         onChanged: { addListener: (fn) => storageListeners.push(fn) },
       },
@@ -231,4 +231,11 @@ test('a tick whose answer never came: the box reads again what Surasura holds (a
   assert.strictEqual(sets, 1);
   assert.strictEqual(p.tickRow().hidden, true, 'Surasura holds it: no tick offered again');
   assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura']);
+});
+
+test('the token can\'t be read (the extension reloaded under the popup): read as not paired, the popup still draws', async () => {
+  const p = await openPopup(VIDEO, { getFails: true });
+  assert.ok(p.sent.some((m) => m.type === 'stats'), 'the rest of the popup still ran');
+  assert.deepStrictEqual(p.buttons(), [], 'no Send: nothing to send it with');
+  assert.deepStrictEqual(p.riskAsks, []);
 });

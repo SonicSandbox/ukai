@@ -74,6 +74,7 @@ el('risk').onchange = async () => {
   riskAsk++;
   const { token } = await chrome.storage.local.get('token').catch(() => ({}));
   const r = await self.SurasuraDelivery.youtubeRisk(token, fetch, want).catch(() => null);
+  riskAsk++; // a read sent while this set ran is older than its answer
   el('risk').disabled = false;
   if (r && r.status === 'ok') {
     el('risk').checked = r.ticked;

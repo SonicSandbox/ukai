@@ -248,7 +248,7 @@ async function initYoutube() {
   const l = self.SurasuraYoutube.parse(tab.url || '');
   if (!l.video && !l.playlist) return false;
   const box = $('yt');
-  let token = (await chrome.storage.local.get('token')).token || null;
+  let token = (await chrome.storage.local.get('token').catch(() => ({}))).token || null; // unread: as not paired
   let risk = null; // the risk tick as Surasura answered (D.youtubeRisk), or null: not asked / no answer
   let inLib = false;
   const btn = (text, urls) => {
