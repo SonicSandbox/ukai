@@ -56,6 +56,7 @@ async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = {
   vm.runInContext(read('popup/popup.js'), ctx, { filename: 'popup.js' });
   await settle();
   const buttons = () => els.yt.children.filter((b) => b.tagName === 'button' && !b.hidden);
+  const usable = () => buttons().filter((b) => !b.disabled);
   const tickRow = () => els.yt.children.find((c) => c.tagName === 'label');
   const whyLine = () => els.yt.children.find((c) => c.tagName === 'p');
   const msg = () => ({ textContent: words(els.msg.children[0]), hint: hintOf(els.msg.children[0]), className: els.msg.className });
@@ -65,7 +66,7 @@ async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = {
     for (const fn of storageListeners) fn({ token: { newValue: value } });
     await settle();
   };
-  return { els, buttons, tickRow, whyLine, msg, sent, riskAsks, tokenChanged, needed: () => needed };
+  return { els, buttons, usable, tickRow, whyLine, msg, sent, riskAsks, tokenChanged, needed: () => needed };
 }
 
 async function pressSend(url, answer, stored = { token: 'T' }, onPost = () => {}) {
@@ -138,13 +139,16 @@ test('a video just sent: its button goes (a second press could only be refused w
 });
 
 // Sonic (2026-12-17): the YouTube risk OK settable from Ukai — one setting, Surasura's own; the tick in place
-test('Surasura\'s risk OK not given: its tick shows in place with Surasura\'s own words, no Send until it is given', async () => {
+test('Surasura\'s risk OK not given: its tick shows in place with Surasura\'s own words, the Send below it off until it is given', async () => {
   let held = false;
   const p = await openPopup(LIST, { risk: (ticked) => {
     if (typeof ticked === 'boolean') held = ticked;
     return held ? TICKED : UNTICKED;
   } });
-  assert.deepStrictEqual(p.buttons(), [], 'a Send would only be refused');
+  // Sonic (2026-12-17): the buttons stay in view under the tick (what the OK is for), off until it is given
+  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura', 'Send the whole playlist']);
+  assert.deepStrictEqual(p.usable(), [], 'a Send would only be refused');
+  assert.ok(p.els.yt.children.indexOf(p.tickRow()) < p.els.yt.children.indexOf(p.buttons()[0]), 'the tick above them');
   const row = p.tickRow();
   assert.strictEqual(row.hidden, false);
   const [box, label] = row.children;
@@ -156,8 +160,14 @@ test('Surasura\'s risk OK not given: its tick shows in place with Surasura\'s ow
   await box.onchange();
   assert.deepStrictEqual(p.riskAsks.at(-1), ['T', true], 'set in Surasura, with the token');
   assert.strictEqual(held, true);
-  assert.strictEqual(p.tickRow().hidden, true);
-  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura', 'Send the whole playlist']);
+  assert.strictEqual(p.tickRow().hidden, false, 'it stays where it was, ticked: nothing moves');
+  assert.strictEqual(p.tickRow().children[0].checked, true);
+  assert.deepStrictEqual(p.usable().map((b) => b.textContent), ['Send this video to Surasura', 'Send the whole playlist'], 'on at once');
+  // taken back here: off again
+  p.tickRow().children[0].checked = false;
+  await p.tickRow().children[0].onchange();
+  assert.strictEqual(held, false);
+  assert.deepStrictEqual(p.usable(), []);
   // the videos Surasura refused for it today are asked again at their next open
   assert.ok(p.sent.some((m) => m.type === 'riskTicked'));
 });
@@ -170,7 +180,7 @@ test('a tick Surasura didn\'t take is undone in the box and says why; the Send s
     await box.onchange();
     assert.strictEqual(box.checked, false);
     assert.strictEqual(p.msg().textContent, text);
-    assert.deepStrictEqual(p.buttons(), []);
+    assert.deepStrictEqual(p.usable(), []);
     assert.ok(!p.sent.some((m) => m.type === 'riskTicked'));
   }
 });
@@ -180,7 +190,7 @@ test('the OK taken back in Surasura after the popup opened: the refused send bri
   const p = await openPopup(VIDEO, { answer: { status: 'refused', why: 'needs your OK: open Surasura', risk: true }, risk: () => (ask++ ? UNTICKED : TICKED) });
   await p.buttons()[0].onclick();
   assert.strictEqual(p.tickRow().hidden, false);
-  assert.deepStrictEqual(p.buttons(), []);
+  assert.deepStrictEqual(p.usable(), []);
   assert.ok(!(p.els.msg && p.els.msg.children.length), 'the tick says it: no "open Surasura" words');
 });
 
@@ -229,8 +239,8 @@ test('a tick whose answer never came: the box reads again what Surasura holds (a
   box.checked = true;
   await box.onchange();
   assert.strictEqual(sets, 1);
-  assert.strictEqual(p.tickRow().hidden, true, 'Surasura holds it: no tick offered again');
-  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura']);
+  assert.strictEqual(p.tickRow().children[0].checked, true, 'Surasura holds it: shown ticked');
+  assert.deepStrictEqual(p.usable().map((b) => b.textContent), ['Send this video to Surasura']);
 });
 
 test('the token can\'t be read (the extension reloaded under the popup): read as not paired, the popup still draws', async () => {

@@ -755,7 +755,8 @@ function options(local) {
   const changed = [];
   const chrome = {
     storage: { local: { get: async (k) => Object.fromEntries([].concat(k).filter((x) => x in local).map((x) => [x, local[x]])),
-      set: async (v) => { Object.assign(local, v); changed.push(v); }, remove: async () => {} }, onChanged: { addListener: () => {} } },
+      set: async (v) => { Object.assign(local, v); changed.push(v); }, remove: async () => {} },
+      session: { get: async () => ({}), remove: async () => {} }, onChanged: { addListener: () => {} } },
     runtime: { getManifest: () => ({ version: '0.2.0' }) },
   };
   const ctx = { chrome, document: dom.document, console: { log() {} }, Promise, Object, JSON, Date, String, Array, Number, setTimeout, clearTimeout,
@@ -763,7 +764,7 @@ function options(local) {
   ctx.self = ctx;
   vm.createContext(ctx);
   loadHint(ctx);
-  for (const f of ['src/delivery.js', 'src/stats.js', 'options/options.js']) vm.runInContext(read(f), ctx, { filename: f });
+  for (const f of ['src/delivery.js', 'src/stats.js', 'popup/pair.js', 'options/options.js']) vm.runInContext(read(f), ctx, { filename: f });
   return { els: dom.els, changed };
 }
 const words = (el) => el.children.filter((c) => c.nodeType === 3).map((c) => c.textContent).join('');

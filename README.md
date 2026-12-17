@@ -35,7 +35,7 @@ Text-based subtitles (TTML/IMSC, WebVTT, HLS subtitle segments) only.
 
 1. **Install it (unpacked).** Open `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode**.
    **Load unpacked** → pick this folder. It should list no errors.
-2. **Pair it with Surasura.** With Surasura's window open, press **Connect** in Ukai's menu, then **Allow** in
+2. **Pair it with Surasura.** With Surasura's window open, press **Connect** in Ukai's menu (or on its settings page ⚙), then **Allow** in
    Surasura. Nothing to copy or type. (The manifest's `"key"` gives every unpacked Ukai the same id, the one
    Surasura knows; it is a public key, not a permission. A Ukai loaded before the key came has another id: remove
    it in the extensions page and load this folder again — its options come back from Surasura; connect once.)
@@ -141,9 +141,10 @@ Not yet tried against a live account.
 On a watch page the popup offers **Send this video to Surasura** (until the video is in Surasura), and on a playlist (or
 a watch page inside one) **Send the whole playlist**. Only the link goes to `POST /v1/youtube`; nothing is recorded or
 downloaded here. If Surasura answers 409, its words are shown. A button shows only when its press can do something:
-connected, and Surasura would take it. Before Surasura's YouTube risk OK is given, the popup shows that tick in its
-place, with Surasura's own words; ticking it there is ticking it in Surasura (one setting, not a copy). The same tick
-is on Ukai's settings page ⚙, under YouTube, while Surasura answers for it.
+connected, and Surasura would take it. Before Surasura's YouTube risk OK is given, the popup shows that tick, with
+Surasura's own words, right above the buttons, which stay off until it is ticked; ticking it there is ticking it in
+Surasura (one setting, not a copy). The same tick is on Ukai's settings page ⚙, under YouTube, with Surasura's line of
+what it is for, while Surasura answers for it.
 
 **Add YouTube videos I open** *(an option in Ukai's settings ⚙, off by default; the same in Surasura's Settings, as
 Record by itself)*: a video you open whose audio YouTube's own page data says is Japanese (its

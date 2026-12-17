@@ -2,9 +2,11 @@ const el = (id) => document.getElementById(id);
 const Q = self.UkaiHint;
 async function show() {
   const { token } = await chrome.storage.local.get('token');
+  // not connected: the popup's own Connect box below says it, and connects from here (UKAI-TIDY Q5)
   el('state').replaceChildren(...(token
     ? [document.createTextNode('🔗 Connected'), Q.mark('The key Surasura gave is kept only in this browser and sent only to Surasura on this computer (127.0.0.1).')]
-    : [document.createTextNode('Not connected'), Q.mark('Open Ukai and press Connect, then Allow in Surasura.')]));
+    : []));
+  el('state').hidden = !token;
   el('forget').hidden = !token;
 }
 el('forget').onclick = async () => {
@@ -63,10 +65,12 @@ async function showRisk() {
   const { token } = await chrome.storage.local.get('token').catch(() => ({}));
   const r = token ? await self.SurasuraDelivery.youtubeRisk(token, fetch).catch(() => null) : null;
   if (mine !== riskAsk) return;
-  if (!r || r.status !== 'ok') { el('riskRow').hidden = true; return; }
+  if (!r || r.status !== 'ok') { el('riskRow').hidden = el('riskNote').hidden = true; return; }
   el('risk').checked = r.ticked;
   el('riskLabel').replaceChildren(document.createTextNode(r.words), Q.mark((r.tip || '') + RISK_SAME));
   el('riskRow').hidden = false;
+  el('riskNote').textContent = r.note || ''; // what the OK is for, in Surasura's own words (its tip's line)
+  el('riskNote').hidden = !r.note;
 }
 el('risk').onchange = async () => {
   const want = el('risk').checked;
@@ -117,6 +121,7 @@ el('copyLog').onclick = async () => {
     el('logMsg').replaceChildren(document.createTextNode('✗ Couldn\'t copy'), Q.mark(String((e && e.message) || e)));
   }
 };
+initPair(); // Connect, as in the popup (the ask runs in the background: this page may close meanwhile)
 show();
 showBadge();
 showAuto();

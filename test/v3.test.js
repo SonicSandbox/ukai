@@ -54,10 +54,10 @@ test('postYoutube: ok, 409 words, 401', async () => {
 test('youtubeRisk reads and sets Surasura\'s tick with the token, and takes its words from the answer', async () => {
   D.keepPort(27631);
   const asked = [];
-  const answer = { ok: true, ticked: true, words: 'I understand the risks', tip: 'Rate limits; your own study only.', why: null };
+  const answer = { ok: true, ticked: true, words: 'I understand the risks', tip: 'Rate limits; your own study only.\n• YouTube links wait', note: 'YouTube links wait', why: null };
   const f = (status, body) => async (url, opts) => { asked.push([url, opts]); return { status, json: async () => body }; };
   assert.deepStrictEqual(await D.youtubeRisk('t', f(200, answer)),
-    { status: 'ok', ticked: true, words: 'I understand the risks', tip: 'Rate limits; your own study only.', why: null });
+    { status: 'ok', ticked: true, words: 'I understand the risks', tip: 'Rate limits; your own study only.\n• YouTube links wait', note: 'YouTube links wait', why: null });
   assert.strictEqual(asked[0][0], 'http://127.0.0.1:27631/v1/youtube/risk');
   assert.strictEqual(asked[0][1].method, undefined, 'a read is a GET');
   assert.strictEqual(asked[0][1].headers['X-Surasura-Token'], 't');

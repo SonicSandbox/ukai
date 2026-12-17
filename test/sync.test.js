@@ -345,7 +345,7 @@ function options(local, fetchFn) {
   ctx.self = ctx;
   vm.createContext(ctx);
   loadHint(ctx);
-  for (const f of ['src/delivery.js', 'src/stats.js', 'options/options.js']) vm.runInContext(read(f), ctx, { filename: f });
+  for (const f of ['src/delivery.js', 'src/stats.js', 'popup/pair.js', 'options/options.js']) vm.runInContext(read(f), ctx, { filename: f });
   return dom.els;
 }
 

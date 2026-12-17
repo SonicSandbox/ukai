@@ -495,7 +495,8 @@
 
   // The YouTube risk tick (CONTRACT.md v8, GET / POST /v1/youtube/risk): Surasura's own setting, read and set over the
   // pairing; Ukai keeps no copy. `ticked` undefined: read it; true / false: set it.
-  // -> {status: 'ok', ticked, words, tip, why} (the downloader's own words; `why`: why a send would still be refused, or
+  // -> {status: 'ok', ticked, words, tip, note, why} (the downloader's own words, `note` its line of what the OK lets
+  //    through; `why`: why a send would still be refused, or
   //    null) | {status: 'refused', why} (409: no downloader) | busy | offline | badtoken | unsupported (an older Surasura)
   async function youtubeRisk(token, fetchFn, ticked) {
     const d = await door(fetchFn);
@@ -516,7 +517,8 @@
     let j = null;
     try { j = await bounded(r.json(), STATS_MS, 'late'); } catch (e) { /* ignore */ }
     if (r.status === 200 && j && j.ok && typeof j.ticked === 'boolean' && typeof j.words === 'string') {
-      return { status: 'ok', ticked: j.ticked, words: j.words, tip: typeof j.tip === 'string' ? j.tip : '', why: typeof j.why === 'string' ? j.why : null };
+      return { status: 'ok', ticked: j.ticked, words: j.words, tip: typeof j.tip === 'string' ? j.tip : '',
+        note: typeof j.note === 'string' ? j.note : '', why: typeof j.why === 'string' ? j.why : null };
     }
     if (r.status === 409) return { status: 'refused', why: (j && j.why) || 'Surasura said no' };
     return { status: 'busy' };

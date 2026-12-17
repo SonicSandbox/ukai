@@ -241,9 +241,11 @@ async function startSeason(m) {
 }
 
 // YouTube: only hands links to Surasura (POST /v1/youtube); nothing is recorded there. A button shows only when its
-// press can do something: paired (else the Connect box above is the one step), Surasura's YouTube risk OK given (else
-// that tick shows here, in place: CONTRACT.md v8, Surasura's own setting and words), Surasura not refusing YouTube
-// for another reason (its words instead), and — for this video's — not in Surasura already, nor just sent.
+// press can do something: paired (else the Connect box above is the one step), Surasura not refusing YouTube for a
+// reason other than the risk OK (its words instead), and — for this video's — not in Surasura already, nor just sent.
+// Surasura's YouTube risk OK not given: its tick shows in place (CONTRACT.md v8, Surasura's own setting and words) with
+// the buttons right below it, off until it is ticked (Sonic, 2026-12-17: what the OK is for stays in view); once offered
+// it stays for this popup, ticked, so nothing moves.
 async function initYoutube() {
   const l = self.SurasuraYoutube.parse(tab.url || '');
   if (!l.video && !l.playlist) return false;
@@ -316,22 +318,25 @@ async function initYoutube() {
     if (risk && risk.status === 'badtoken') { token = null; self.ukaiPair.need(); }
   }
   let ready = false;
+  let tickShown = false; // the tick was offered in this popup: it stays (ticked or not)
   function draw() {
     if (!ready) return;
     const ok = risk && risk.status === 'ok';
     const askTick = !!token && ok && !risk.ticked;
+    if (askTick) tickShown = true;
+    const showTick = !!token && ok && tickShown;
     const why = token && ((ok && risk.ticked && risk.why) || (risk && risk.status === 'refused' && risk.why)) || null;
-    const blocked = !token || askTick || !!why;
-    if (askTick) {
+    const blocked = !token || !!why;
+    if (showTick) {
       tickWords.textContent = risk.words;
-      tick.checked = false;
+      tick.checked = !!risk.ticked;
       tickRow.replaceChildren(tick, tickWords, ...(risk.tip ? [Q.mark(risk.tip)] : []));
     }
-    tickRow.hidden = !askTick;
+    tickRow.hidden = !showTick;
     whyLine.textContent = why || '';
     whyLine.hidden = !why;
-    if (video) video.hidden = blocked || inLib || !!video.sent;
-    if (playlist) playlist.hidden = blocked || !!playlist.sent;
+    if (video) { video.hidden = blocked || inLib || !!video.sent; video.disabled = askTick; }
+    if (playlist) { playlist.hidden = blocked || !!playlist.sent; playlist.disabled = askTick; }
     box.hidden = [tickRow, whyLine, video, playlist].every((x) => !x || x.hidden);
     // the first button shown is the main one (the accent), also when this video's went
     const first = [video, playlist].find((b) => b && !b.hidden);

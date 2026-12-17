@@ -112,7 +112,8 @@ test('mining box: not paired (or a token Surasura forgot): no second "press Conn
 });
 
 // ---- the ⚙ page's risk tick ----
-const RISK = { ok: true, ticked: false, words: 'I understand the risks', tip: 'Rate limits; for your own study only.', why: 'needs your OK' };
+const RISK = { ok: true, ticked: false, words: 'I understand the risks', tip: 'Rate limits; for your own study only.\n• YouTube links wait until this is ticked',
+  note: 'YouTube links wait until this is ticked', why: 'needs your OK' };
 
 function optionsPage({ local = { token: 'T' }, risk = RISK, status = 200, down = false } = {}) {
   const dom = makeDom();
@@ -152,7 +153,7 @@ function optionsPage({ local = { token: 'T' }, risk = RISK, status = 200, down =
   ctx.self = ctx;
   vm.createContext(ctx);
   loadHint(ctx);
-  for (const f of ['src/delivery.js', 'src/stats.js', 'options/options.js']) vm.runInContext(read(f), ctx, { filename: f });
+  for (const f of ['src/delivery.js', 'src/stats.js', 'popup/pair.js', 'options/options.js']) vm.runInContext(read(f), ctx, { filename: f });
   return { els: dom.els, posts, sent, docListeners, setRisk: (r) => { held = r; }, staleNextGet: (wait) => { staleGet = [wait, held]; } };
 }
 
@@ -162,7 +163,7 @@ test('⚙: Surasura\'s risk tick, with its own words and ?, set from here as Sur
   assert.strictEqual(p.els.riskRow.hidden, false);
   assert.strictEqual(p.els.risk.checked, false);
   assert.strictEqual(words(p.els.riskLabel), 'I understand the risks');
-  assert.match(hintOf(p.els.riskLabel), /^Rate limits; for your own study only\.\nThe same tick as Surasura's YouTube downloader/);
+  assert.match(hintOf(p.els.riskLabel), /^Rate limits; for your own study only\.\n• YouTube links wait until this is ticked\nThe same tick as Surasura's YouTube downloader/);
   p.els.risk.checked = true;
   await p.els.risk.onchange();
   assert.deepStrictEqual(p.posts, [{ schema: 1, ticked: true }]);
@@ -216,4 +217,37 @@ test('⚙: a read that set out while a tick was being set, answering after it, n
   release();
   await settle();
   assert.strictEqual(p.els.risk.checked, true, 'the set\'s answer is the newer');
+});
+
+// Sonic (2026-12-17): the tick never stands alone — one line of what it is for, Surasura's own (its tip's line)
+test('⚙: under the tick, Surasura\'s own line of what the OK lets through; none sent, no line', async () => {
+  const p = optionsPage();
+  await settle();
+  assert.strictEqual(p.els.riskNote.hidden, false);
+  assert.strictEqual(p.els.riskNote.textContent, RISK.note, 'as sent, not Ukai\'s wording');
+  const bare = optionsPage({ risk: Object.assign({}, RISK, { note: null }) });
+  await settle();
+  assert.strictEqual(bare.els.riskNote.hidden, true);
+  const gone = optionsPage({ local: {} });
+  await settle();
+  assert.strictEqual(gone.els.riskNote.hidden, true, 'no tick, no line');
+});
+
+// UKAI-TIDY Q5 (Sonic's yes): Connect from the ⚙ page — the popup's own box, not "open Ukai and press Connect"
+test('⚙ not connected: the popup\'s Connect box is here and its press asks Surasura; connected, the box goes', async () => {
+  const p = optionsPage({ local: {} });
+  await settle();
+  assert.strictEqual(p.els.state.hidden, true, 'the box says it once');
+  assert.strictEqual(p.els.pair.hidden, false);
+  const connect = all(p.els.pair).find((e) => e.tagName === 'button' && e.textContent === 'Connect');
+  assert.ok(connect, 'its Connect button');
+  assert.ok(!/Open Ukai/.test(all(p.els.pair).map((e) => e.textContent).join(' ')));
+  connect.onclick();
+  await settle();
+  assert.ok(p.sent.some((m) => m.type === 'pair'), 'the ask runs in the background, as from the popup');
+  const paired = optionsPage();
+  await settle();
+  assert.strictEqual(paired.els.pair.hidden, true);
+  assert.strictEqual(paired.els.state.hidden, false);
+  assert.match(words(paired.els.state), /Connected/);
 });

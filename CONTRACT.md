@@ -285,8 +285,9 @@ one setting**: Ukai keeps no copy of the value and no words of its own for it.
 ## GET /v1/youtube/risk · POST /v1/youtube/risk
 Paired (`X-Surasura-Token`), as every call but `hello`: without a valid pairing `401` / `403`, nothing read or written.
 - `GET` → `200 {"ok": true, "ticked": true|false, "words": "<the tick's label>", "tip": "<its explanation>",
-  "why": null | "<why Surasura would still refuse YouTube links>"}`. `words` and `tip` are the downloader's own (the
-  label and tooltip its window shows): Ukai shows them as sent, so both sides say the same. `why` is the words
+  "note": null | "<one line: what it lets through>", "why": null | "<why Surasura would still refuse YouTube links>"}`.
+  `words` and `tip` are the downloader's own (the label and tooltip its window shows), `note` the tip's first "•" line:
+  Ukai shows them as sent, so both sides say the same. `why` is the words
   `POST /v1/youtube`'s 409 would carry now (the tick missing, or the downloader off): `null` when links would be taken.
 - `POST` body `{"schema": 1, "ticked": true|false}` → the same answer, after setting it as the downloader's own window
   does (compared and queued in one step; the same tick again writes nothing). Unticking is allowed (the window's ⋯
@@ -299,10 +300,11 @@ The 409 for a missing tick now has `"kind": "risk"` (the downloader off, a run a
 Ukai then shows the tick in place instead of words that send him to Surasura. The words stay for an older Ukai.
 
 ## What Ukai shows (UKAI-TIDY)
-- ⚙ page: the tick under YouTube while Surasura answers the `GET` (paired, running, v8); read again when the page
-  comes back into view (no timer).
+- ⚙ page: the tick under YouTube while Surasura answers the `GET` (paired, running, v8), `note` under it (what the OK
+  is for); read again when the page comes back into view (no timer). Not paired: the popup's Connect box, on the page.
 - The YouTube popup: a button shows only when its press can do something — paired (else the Connect box is the one
-  step); the tick given (else the tick, in place); `why` `null` (else its words). *Send this video* also goes once the
+  step); `why` `null` (else its words). The tick not given: the tick, in place, with the buttons right below it, off
+  until it is ticked (what the OK is for stays in view; once offered it stays for that popup, ticked). *Send this video* also goes once the
   video is in Surasura (`GET /v1/stats`' `in_library`; added with no press since v5) or was just sent;
   *Send the whole playlist* stays.
 - A tick given in Ukai forgets the day-long skip of the videos Surasura refused (v5's automatic add): they are asked
