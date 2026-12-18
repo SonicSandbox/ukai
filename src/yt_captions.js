@@ -6,6 +6,8 @@
 // whose page data says its audio is Japanese (src/yt_auto.js audioOf). A translated track (`tlang`) never counts.
 // Pure logic, loaded in three places: the popup (the ladder), the YouTube page's Ukai world (what the hook heard) and
 // its MAIN world (src/sites/youtube_page.js takes it, then the name is gone from the page).
+// The Ukai world loads it as src/yt_captions_ukai.js, a byte-for-byte copy: Chromium injects a file once a frame,
+// whichever world asks first (the probe, 12-17); test/pack.test.js keeps the two equal.
 //
 // env = {
 //   page() -> {video, live, audio, tracks: [{lang, asr}]} | null   // the player's own data for the tab's video
@@ -78,9 +80,11 @@
     log.push('page: nothing heard');
     if (!env.open()) return { none: 'closed', log };
     if (await claim(env, video)) {
-      const r = (await env.ask(lang)) || { asked: false, why: 'no answer' };
+      let r;
+      try { r = (await env.ask(lang)) || { asked: false, why: 'no answer' }; } catch (e) { r = { asked: false, why: String((e && e.message) || e) }; }
       log.push('player: ' + (r.asked ? (r.heard ? 'heard' : 'nothing heard') + (r.restored ? ', put back' : ', NOT put back') : 'not asked (' + (r.why || '?') + ')'));
       if (!r.asked) await unclaim(env, video);
+      if (!r.asked && r.why === 'ad') { log.push('download: not during an ad'); return { none: 'captions', log }; } // (open Ukai again after it)
       const h2 = (r.heard && r.heard.cues && r.heard.cues.length ? r.heard : null) || (await env.heard(lang));
       if (h2) return { rung: 2, source: 'player', cues: h2.cues, asr: !!h2.asr, log };
     } else log.push('player: asked already today');

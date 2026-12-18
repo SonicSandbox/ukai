@@ -133,7 +133,9 @@ test('the day\'s record keeps the last 200 videos and forgets a day-old ask', as
 // ---- rung 2 in the page: src/sites/youtube_page.js `captions` over a fake player ----
 // `had`: the caption track he has on (null: off); `api`: false for a player without setOption; `answers`: the player
 // loads the track (the hook then hears its answer)
-function youtubePage({ had = null, api = true, live = false, tracks = [{ languageCode: 'ja', kind: 'asr' }, { languageCode: 'en' }], answers = true } = {}) {
+function youtubePage({ had = null, api = true, live = false, tracks = [{ languageCode: 'ja', kind: 'asr' }, { languageCode: 'en' }], answers = true, ad = false, saved = {} } = {}) {
+  const store = Object.assign({}, saved);
+  const localStorage = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
   const calls = [];
   const listeners = [];
   const styles = [];
@@ -146,7 +148,8 @@ function youtubePage({ had = null, api = true, live = false, tracks = [{ languag
   const player = {
     getPlayerResponse: () => pr,
     getOption: (m, k) => { calls.push(['getOption', m, k]); return had || {}; },
-    loadModule: (m) => calls.push(['loadModule', m]),
+    loadModule: (m) => { calls.push(['loadModule', m]); store['yt-player-caption-persistence'] = 'ON'; store['yt-player-caption-sticky-language'] = 'ja'; }, // (YouTube saves CC on, as the probe saw)
+    classList: { contains: (c) => ad && c === 'ad-showing' },
     unloadModule: (m) => calls.push(['unloadModule', m]),
   };
   if (api) {
@@ -166,7 +169,7 @@ function youtubePage({ had = null, api = true, live = false, tracks = [{ languag
   const realSet = setTimeout;
   const ctx = {
     window: win, document, location: { href: 'https://www.youtube.com/watch?v=' + V, origin: 'https://www.youtube.com' },
-    URL, Object, JSON, Promise, String, Array,
+    URL, Object, JSON, Promise, String, Array, localStorage,
     setTimeout: (f, ms) => realSet(f, Math.min(ms, 40)), clearTimeout,
   };
   ctx.self = ctx;
@@ -179,7 +182,7 @@ function youtubePage({ had = null, api = true, live = false, tracks = [{ languag
     win.addEventListener('message', on);
     win.postMessage({ source: 'surasura-cmd', id, op: name, args });
   });
-  return { op, calls, styles, ctx };
+  return { op, calls, styles, ctx, store };
 }
 
 test('rung 2, captions off: the player loads its Japanese track (automatic here), it is heard, and captions go off again', async () => {
@@ -278,4 +281,41 @@ test('none of the new YouTube code fetches anything itself (Ukai talks to 127.0.
   for (const f of ['src/yt_captions.js', 'src/yt_score.js', 'src/sites/youtube_page.js', 'popup/score.js']) {
     assert.doesNotMatch(read(f), /\bfetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|importScripts/, f);
   }
+});
+
+test('the put-back also puts YouTube\'s saved caption choice back: CC off stays off for the next video (the probe, 12-17)', async () => {
+  const p = youtubePage({ saved: { 'yt-player-caption-persistence': 'OFF', 'yt-player-caption-sticky-language': 'en' } });
+  const r = (await p.op('captions', { lang: 'ja' })).result;
+  assert.ok(r.asked && r.restored);
+  assert.deepStrictEqual(p.store, { 'yt-player-caption-persistence': 'OFF', 'yt-player-caption-sticky-language': 'en' });
+  const q = youtubePage({}); // nothing saved before: nothing saved after
+  await q.op('captions', { lang: 'ja' });
+  assert.deepStrictEqual(q.store, {});
+});
+
+test('during an ad the player is never asked (it would load the ad\'s captions)', async () => {
+  const p = youtubePage({ ad: true });
+  const r = (await p.op('captions', { lang: 'ja' })).result;
+  assert.deepStrictEqual([r.asked, r.why], [false, 'ad']);
+  assert.ok(!p.calls.some((c) => ['loadModule', 'setOption'].includes(c[0])));
+});
+
+test('a learner\'s track with no top-level languageCode (a translation) is put back, never turned off', async () => {
+  const had = { translationLanguage: { languageCode: 'en' }, vss_id: '.ja' };
+  const p = youtubePage({ had });
+  await p.op('captions', { lang: 'ja' });
+  assert.deepStrictEqual(p.calls.at(-1), ['setOption', 'captions', 'track', had]);
+  assert.ok(!p.calls.some((c) => c[0] === 'unloadModule'));
+});
+
+test('the ladder: an ad gives the day\'s ask back and downloads nothing; an ask that throws falls through, never escapes', async () => {
+  const C = require('../src/yt_captions.js');
+  const mem = {};
+  const env = (ask) => ({ page: async () => ({ video: V, live: false, audio: 'ja', tracks: [{ lang: 'ja', asr: true }] }),
+    heard: async () => null, ask, open: () => true, get: async (k) => mem[k], set: async (k, v) => { mem[k] = v; }, now: () => 1e12 });
+  const r = await C.ladder(env(async () => ({ asked: false, why: 'ad' })), V, 'ja');
+  assert.strictEqual(r.none, 'captions');
+  assert.ok(!(V in (mem.ytScore || {})));
+  const t = await C.ladder(env(async () => { throw new Error('the tab went'); }), V, 'ja');
+  assert.strictEqual(t.rung, 3);
 });

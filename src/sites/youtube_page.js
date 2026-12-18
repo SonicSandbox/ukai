@@ -71,6 +71,14 @@
     if (!s) return null;
     return { video: id, live: s.live, audio: audioOf(s), tracks: tracksOf(pr).map((t) => ({ lang: t.languageCode, asr: t.kind === 'asr' })) };
   }
+  // YouTube's saved caption choice (localStorage): CC on or off for the next video, and the language it last showed
+  const SAVED = ['yt-player-caption-persistence', 'yt-player-caption-sticky-language'];
+  function putBack(saved) {
+    for (const [k, v] of saved) {
+      if (v === undefined) continue; // (unreadable before: left alone)
+      try { if (v === null) localStorage.removeItem(k); else if (localStorage.getItem(k) !== v) localStorage.setItem(k, v); } catch (e) { /* storage refused */ }
+    }
+  }
   async function captions(lang) {
     const id = idOf();
     const p = document.getElementById('movie_player');
@@ -79,12 +87,17 @@
     }
     const pr = responseOf(id);
     if (!pr) return { asked: false, why: 'not ready' };
-    if (pr.videoDetails.isLive === true) return { asked: false, why: 'live' };
+    if (pr.videoDetails.isLive === true || pr.videoDetails.isUpcoming === true) return { asked: false, why: 'live' };
+    // An ad playing: the player is on the ad's video, so an ask now would load the ad's captions (the probe, 12-17)
+    if (p.classList && p.classList.contains('ad-showing')) return { asked: false, why: 'ad' };
     const t = C.pick(tracksOf(pr), lang);
     if (!t) return { asked: false, why: 'no track' };
     let before = null;
     try { before = p.getOption('captions', 'track'); } catch (e) { before = null; }
-    const had = before && typeof before.languageCode === 'string' && before.languageCode ? before : null;
+    // The learner's track, whatever its shape (a translation may carry no top-level languageCode): any non-empty one
+    const had = before && typeof before === 'object' && Object.keys(before).length ? before : null;
+    // ... and YouTube's own saved choice, which the ask turns to CC on (the probe, 12-17): put back below as it was
+    const saved = SAVED.map((k) => { try { return [k, localStorage.getItem(k)]; } catch (e) { return [k, undefined]; } });
     const style = document.createElement('style');
     style.textContent = HIDE;
     (document.head || document.documentElement).appendChild(style);
@@ -112,6 +125,8 @@
       else p.unloadModule('captions');
       restored = true;
     } catch (e) { restored = false; }
+    putBack(saved);
+    setTimeout(() => putBack(saved), 1000); // (the player may write its choice again after the unload settles)
     setTimeout(() => style.remove(), 300); // (the player's own redraw first: no flash of the track going)
     return { asked: true, heard: got, restored, why };
   }

@@ -165,3 +165,19 @@ test('stripKey: a manifest without a key passes through the same', () => {
   assert.deepStrictEqual(JSON.parse(stripKey('{"name": "鵜 Ukai", "version": "1"}')), { name: '鵜 Ukai', version: '1' });
   assert.strictEqual(stripKey('{"key": "x", "a": [1]}'), '{\n  "a": [\n    1\n  ]\n}\n');
 });
+
+test('no file sits in two content-script entries of one site: Chromium injects a file once a frame (the probe, 12-17)', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+  const seen = new Map();
+  for (const c of m.content_scripts) {
+    for (const f of c.js) {
+      for (const match of c.matches) {
+        const key = match + ' ' + f;
+        assert.ok(!seen.has(key), f + ' is in two entries for ' + match);
+        seen.set(key, true);
+      }
+    }
+  }
+  assert.strictEqual(fs.readFileSync(path.join(root, 'src/yt_captions_ukai.js'), 'utf8'),
+    fs.readFileSync(path.join(root, 'src/yt_captions.js'), 'utf8'), 'the Ukai world\'s copy is the same file');
+});
