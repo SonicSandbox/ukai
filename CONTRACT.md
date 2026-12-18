@@ -286,8 +286,9 @@ one setting**: Ukai keeps no copy of the value and no words of its own for it.
 Paired (`X-Surasura-Token`), as every call but `hello`: without a valid pairing `401` / `403`, nothing read or written.
 - `GET` → `200 {"ok": true, "ticked": true|false, "words": "<the tick's label>", "tip": "<its explanation>",
   "note": null | "<one line: what it lets through>", "why": null | "<why Surasura would still refuse YouTube links>"}`.
-  `words` and `tip` are the downloader's own (the label and tooltip its window shows), `note` the tip's first "•" line:
-  Ukai shows them as sent, so both sides say the same. `why` is the words
+  `words` and `tip` are the downloader's own (the label and tooltip its window shows), `note` a short line of what the OK
+  is for in Ukai (since v9 a line of its own; v8 sent the tip's first "•" line): Ukai shows them as sent, so both sides
+  say the same. `why` is the words
   `POST /v1/youtube`'s 409 would carry now (the tick missing, or the downloader off): `null` when links would be taken.
 - `POST` body `{"schema": 1, "ticked": true|false}` → the same answer, after setting it as the downloader's own window
   does (compared and queued in one step; the same tick again writes nothing). Unticking is allowed (the window's ⋯
@@ -312,3 +313,33 @@ Ukai then shows the tick in place instead of words that send him to Surasura. Th
 
 Older counterparts: a v8 Ukai with an older Surasura — `GET /v1/youtube/risk` is `404`: no tick shown, the buttons as
 before (their press says why). A v8 Surasura with an older Ukai — the routes go unused; the 409's words as before.
+
+---
+
+# v9: ↩ Put back from Ukai (draft)
+
+`hello` answers `"contract": 9`. A YouTube video in Surasura's Removed (his Remove, or v5's short watch) is brought back
+from Ukai's popup with Surasura's own Put back — the same as Removed's button there, undoable there — instead of a Send
+that would run the downloader again for what Removed can bring back.
+
+## GET /v1/stats/youtube/<id>: `can_put_back`
+v4's answer for a YouTube video in Removed (`removed: true`) also carries `"can_put_back": true`: this Surasura takes the
+`POST` below for it. Only YouTube's; a field an older Ukai ignores.
+
+## POST /v1/youtube/put-back
+Paired, as every call but `hello`. Body `{"schema": 1, "video": "<11>"}` (the video's id, as `GET /v1/stats` takes it).
+→ `200 {"ok": true, "put_back": true}` — queued in Surasura's own Put back (its bar names it, its Undo sends it back to
+Removed); nothing is downloaded. The same video sent again before it lands is the same Put back, never a second.
+Back by his press, it is no longer one v5's short watch acts on.
+→ `409 {"why", "kind": "refused"}` the video is in no Removed (in the library already, never in it, or its file purged
+from Removed after 30 days) · `400` a body it can't take · `401` / `403` · `503` busy (no library open, its store busy, or
+read-only now).
+
+## What Ukai shows
+The YouTube popup, on a video whose line says `removed` and `can_put_back`: **↩ Put back** in *Send this video*'s place
+(the main button; *Send the whole playlist* stays), shown only while paired, and without the risk OK (nothing is
+downloaded). Pressed: "↩ Put back in Surasura" (its ? says Undo in Surasura sends it back), the button and the *Removed*
+line go. A `409`: its words, and the line asked again.
+
+Older counterparts: a v9 Ukai with an older Surasura — no `can_put_back` on the line: *Send this video* as before. A v9
+Surasura with an older Ukai — the route goes unused; the line's extra field is ignored.

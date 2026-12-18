@@ -85,6 +85,33 @@ test('youtubeRisk: no downloader, an older Surasura, busy, a refused token, no a
   assert.strictEqual((await D.youtubeRisk('t', async () => { throw new Error('x'); })).status, 'offline');
 });
 
+// v9: ↩ Put back — a video in his Removed back through Surasura's own Put back, by its id, over the pairing
+test('putBack posts the video\'s id with the token and reads Surasura\'s answer', async () => {
+  D.keepPort(27631);
+  const asked = [];
+  const f = (status, body) => async (url, opts) => { asked.push([url, opts]); return { status, json: async () => body }; };
+  assert.deepStrictEqual(await D.putBack('t', 'abcDEF12345', f(200, { ok: true, put_back: true })), { status: 'ok' });
+  assert.strictEqual(asked[0][0], 'http://127.0.0.1:27631/v1/youtube/put-back');
+  assert.strictEqual(asked[0][1].method, 'POST');
+  assert.strictEqual(asked[0][1].headers['X-Surasura-Token'], 't');
+  assert.deepStrictEqual(JSON.parse(asked[0][1].body), { schema: 1, video: 'abcDEF12345' });
+});
+
+test('putBack: in no Removed, an older Surasura, busy, a refused token, no answer, an answer that isn\'t the contract\'s', async () => {
+  D.keepPort(27631);
+  const f = (status, body) => async () => ({ status, json: async () => body });
+  assert.deepStrictEqual(await D.putBack('t', 'abcDEF12345', f(409, { ok: false, why: 'not in Removed', kind: 'refused' })),
+    { status: 'refused', why: 'not in Removed' });
+  assert.strictEqual((await D.putBack('t', 'abcDEF12345', f(404, {}))).status, 'unsupported');
+  assert.strictEqual((await D.putBack('t', 'abcDEF12345', f(503, { ok: false, kind: 'busy' }))).status, 'busy');
+  assert.strictEqual((await D.putBack('t', 'abcDEF12345', f(500, {}))).status, 'busy');
+  assert.strictEqual((await D.putBack('t', 'abcDEF12345', f(200, { ok: true }))).status, 'rejected', 'no put_back: not said done');
+  assert.strictEqual((await D.putBack('t', 'abcDEF12345', f(400, { ok: false, why: 'video must be…' }))).why, 'video must be…');
+  assert.strictEqual((await D.putBack('t', 'abcDEF12345', f(401, {}))).status, 'badtoken');
+  D.keepPort(27631);
+  assert.strictEqual((await D.putBack('t', 'abcDEF12345', async () => { throw new Error('x'); })).status, 'offline');
+});
+
 // ---- season walk with a fake player / tab ----
 function world(opts = {}) {
   const w = { clock: 0, url: opts.startId || '101', posts: [], navs: [], muted: [], playing: false, covers: 0, stopAfter: opts.stopAfter };

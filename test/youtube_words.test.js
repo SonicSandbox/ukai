@@ -23,10 +23,10 @@ const UNTICKED = Object.assign({}, TICKED, { ticked: false, why: 'Surasura\'s Yo
 // changes `stored` as the real postYoutube does on a 401: the token removed, lostToken written); `risk`: its answer
 // to the risk read, or a function (ticked) -> the answer to a read (undefined) or a set; `stats`: the episode line's
 // figures (the background's 'stats' answer), or null
-async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = { token: 'T' }, onPost = () => {}, risk = TICKED, stats = null, getFails = false } = {}) {
+async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = { token: 'T' }, onPost = () => {}, risk = TICKED, stats = null, getFails = false, back = { status: 'ok' } } = {}) {
   const { document, els } = makeDom();
   let needed = 0;
-  const sent = [], riskAsks = [], storageListeners = [];
+  const sent = [], riskAsks = [], storageListeners = [], backs = [];
   const ctx = {
     document, console, Promise, Object, JSON, URL, setTimeout: () => {}, clearTimeout: () => {}, fetch: async () => { throw new Error('no network'); },
     chrome: {
@@ -52,6 +52,7 @@ async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = {
     bounded: (p) => p,
     postYoutube: async () => { onPost(stored); return answer; },
     youtubeRisk: async (token, _f, ticked) => { riskAsks.push([token, ticked]); return typeof risk === 'function' ? risk(ticked) : risk; },
+    putBack: async (token, video) => { backs.push([token, video]); return back; },
   };
   document.getElementById('yt').hidden = true; // as popup.html has it
   vm.runInContext(read('popup/popup.js'), ctx, { filename: 'popup.js' });
@@ -67,7 +68,7 @@ async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = {
     for (const fn of storageListeners) fn({ token: { newValue: value } });
     await settle();
   };
-  return { els, buttons, usable, tickRow, whyLine, msg, sent, riskAsks, tokenChanged, needed: () => needed };
+  return { els, buttons, usable, tickRow, whyLine, msg, sent, riskAsks, backs, tokenChanged, needed: () => needed };
 }
 
 async function pressSend(url, answer, stored = { token: 'T' }, onPost = () => {}) {
@@ -287,4 +288,71 @@ test('a read sent while the tick was being set, answering after the set, never u
   read.done(UNTICKED); // it answers last, with what Surasura held before the set
   await settle();
   assert.deepStrictEqual(p.usable().map((b) => b.textContent), ['Send this video to Surasura']);
+});
+
+// UKAI-FOLLOW (Sonic's yes, 2026-12-17; CONTRACT.md v9): a video in his Removed shows ↩ Put back in Send's place —
+// Surasura's own Put back (undoable there), never a second download of what Removed can bring back
+const REMOVED = { in_library: false, removed: true, can_put_back: true, language: 'ja', pct: 72, band: 'warn', score: 'words',
+  new: 48, new_words: [], new_more: 0, young_words: [], young_more: 0, cards: 0, fresh: true, why: null };
+
+test('a video in his Removed: ↩ Put back in Send\'s place, the main button; the whole playlist\'s Send stays', async () => {
+  const p = await openPopup(LIST, { stats: REMOVED });
+  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['↩ Put back', 'Send the whole playlist']);
+  assert.strictEqual(p.buttons()[0].className, 'primary');
+  assert.match(p.buttons()[0].dataset.hint, /Undo/);
+  const only = await openPopup(VIDEO, { stats: REMOVED });
+  assert.deepStrictEqual(only.buttons().map((b) => b.textContent), ['↩ Put back']);
+});
+
+test('↩ Put back asks Surasura with this video\'s id, says so, and goes (never "Removed" or a Send meanwhile)', async () => {
+  const p = await openPopup(VIDEO, { stats: REMOVED });
+  await p.buttons()[0].onclick();
+  assert.deepStrictEqual(p.backs, [['T', 'abcDEF12345']]);
+  assert.strictEqual(p.msg().textContent, '↩ Put back in Surasura');
+  assert.strictEqual(p.msg().className, 'ok');
+  assert.match(p.msg().hint, /Undo in Surasura/);
+  assert.deepStrictEqual(p.buttons(), [], 'pressed: nothing left to press');
+  assert.strictEqual(p.els.stats.hidden, true, 'the "Removed" line goes while it comes back');
+  assert.ok(!p.sent.some((m) => m.type === 'send'), 'no download');
+});
+
+test('↩ Put back needs no risk OK: shown and usable while the tick is not given (nothing is downloaded)', async () => {
+  const p = await openPopup(VIDEO, { stats: REMOVED, risk: UNTICKED });
+  assert.deepStrictEqual(p.usable().map((b) => b.textContent), ['↩ Put back']);
+});
+
+test('an older Surasura (no `can_put_back` on its Removed line): Send as before', async () => {
+  const old = Object.assign({}, REMOVED);
+  delete old.can_put_back;
+  const p = await openPopup(VIDEO, { stats: old });
+  assert.deepStrictEqual(p.buttons().map((b) => b.textContent), ['Send this video to Surasura']);
+});
+
+test('not paired: no ↩ Put back either (the Connect box is the one step)', async () => {
+  const p = await openPopup(VIDEO, { stats: REMOVED, stored: {} });
+  assert.deepStrictEqual(p.buttons(), []);
+  assert.deepStrictEqual(p.backs, []);
+});
+
+test('↩ Put back refused (put back or purged meanwhile): its words, and the line asked again', async () => {
+  let asks = 0;
+  const p = await openPopup(VIDEO, { stats: () => { asks++; return { status: 'ok', stats: REMOVED }; },
+    back: { status: 'refused', why: 'This video isn\'t in Surasura\'s Removed any more.' } });
+  const before = asks;
+  await p.buttons()[0].onclick();
+  assert.strictEqual(p.msg().textContent, '✗ Already out of Removed');
+  assert.strictEqual(p.msg().hint, 'This video isn\'t in Surasura\'s Removed any more.');
+  assert.ok(asks > before, 'what Surasura holds now');
+});
+
+test('↩ Put back while Surasura is busy or gone: said, and the button stays to press again', async () => {
+  for (const [status, text] of [['busy', '⏳ Surasura is busy: try again in a moment'], ['offline', '⏳ Surasura isn\'t running']]) {
+    const p = await openPopup(VIDEO, { stats: REMOVED, back: { status } });
+    await p.buttons()[0].onclick();
+    assert.strictEqual(p.msg().textContent, text);
+    assert.deepStrictEqual(p.usable().map((b) => b.textContent), ['↩ Put back']);
+  }
+  const lost = await openPopup(VIDEO, { stats: REMOVED, back: { status: 'badtoken' } });
+  await lost.buttons()[0].onclick();
+  assert.strictEqual(lost.needed() >= 1, true, 'the Connect box comes up');
 });
