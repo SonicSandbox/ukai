@@ -1,0 +1,15 @@
+{
+  "wireMagic": "pb3",
+  "pens": [{}],
+  "wsWinStyles": [{}],
+  "wpWinPositions": [{}],
+  "events": [
+    {"tStartMs": 0, "dDurationMs": 1500, "id": 1, "wpWinPosId": 0, "wsWinStyleId": 0},
+    {"tStartMs": 1200, "dDurationMs": 2840, "wWinId": 1, "segs": [{"utf8": "♪～"}]},
+    {"tStartMs": 4100, "dDurationMs": 3200, "wWinId": 1, "segs": [{"utf8": "今日は駅前の喫茶店で\n友達と待ち合わせです"}]},
+    {"tStartMs": 7400, "dDurationMs": 2100, "wWinId": 1, "segs": [{"utf8": "（店員）いらっしゃいませ"}]},
+    {"tStartMs": 9600, "dDurationMs": 900, "wWinId": 1, "segs": [{"utf8": "\n"}]},
+    {"tStartMs": 10600, "dDurationMs": 2600, "wWinId": 1, "segs": [{"utf8": "ホットコーヒーを"}, {"utf8": "二つください"}]},
+    {"tStartMs": 13300, "dDurationMs": 1800, "wWinId": 1, "segs": [{"utf8": "[音楽]"}]}
+  ]
+}
