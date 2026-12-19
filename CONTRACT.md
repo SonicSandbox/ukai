@@ -139,7 +139,7 @@ is asked; nothing is generated or read anew for it.
 - Since Surasura 3.0.29 (UKAI-POPUP; no new contract number: fields an older Ukai ignores): `new_list`
   `[["極楽", "ゴクラク"], …]` — every new word, at most 200, in `new_words`' order (it starts with them), each with the
   reading Surasura's plan keys it by (Japanese: katakana; Chinese: `""`, none kept); `new_list_more` the rest
-  (`len(new_list) + new_list_more == new`). Ukai lists them behind the line's *48 new ›*; from an older Surasura
+  (`len(new_list) + new_list_more == new`, except as `new_words`: empty, 0, for an episode in New arrivals, v5). Ukai lists them behind the line's *48 new ›*; from an older Surasura
   (no `new_list`) it lists `new_words` without readings.
 - `cards`: the cards made from it (the row's ✓ count).
 - In v5 (no new contract number: fields a v4 Ukai ignores): `removed: true` with `in_library` false — the episode is in

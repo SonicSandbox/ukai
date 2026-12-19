@@ -85,6 +85,25 @@ test('remembered: open last time, the next popup opens with the words shown', as
   assert.strictEqual(listOf(q).hidden, true);
 });
 
+test('a press before the kept state is read wins (the read never undoes it)', () => {
+  const { document } = makeDom();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const local = { wordsOpen: false };
+  const ctx = { document, self: null, chrome: { storage: { local: {
+    get: async (k) => { const was = local[k]; await gate; return { [k]: was }; }, set: async (v) => { Object.assign(local, v); } } } } };
+  ctx.self = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(read('popup/words.js'), ctx, { filename: 'words.js' });
+  const f = ctx.UkaiWords.make(S.parts(IN).lists, '17 new', 'ja');
+  f.button.onclick();
+  release();
+  return ctx.UkaiWords.ready.then(() => {
+    assert.strictEqual(f.list.hidden, false, 'still open');
+    assert.strictEqual(local.wordsOpen, true);
+  });
+});
+
 test('0 new: no press, no list (the line as today)', async () => {
   const p = popup(YT, { stats: Object.assign({}, IN, { pct: 100, new: 0, new_words: [], new_more: 0, new_list: [] }) });
   await later();
