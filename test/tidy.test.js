@@ -26,10 +26,12 @@ const META = { show: 'The Confidence Man JP', season: 1, episode: 3, title: 'The
 const IN = { in_library: true, language: 'ja', pct: 81, band: 'ok', score: 'words', new: 12, new_words: ['詐欺'], new_more: 11,
   young_words: [], young_more: 0, cards: 3, fresh: true, why: null };
 
-async function netflixPopup({ stats = null, meta = META, info = {} } = {}) {
+// `hello`: Surasura's hello (a Surasura before v10 by default: the line as it was, no score)
+async function netflixPopup({ stats = null, meta = META, info = {}, hello = { app: 'surasura', contract: 9, languages: ['ja'] } } = {}) {
   const { document, els } = makeDom();
   const ctx = {
-    document, console, Promise, Object, JSON, URL, setTimeout: () => {}, clearTimeout: () => {}, fetch: async () => { throw new Error('no network'); },
+    document, console, Promise, Object, JSON, URL, setTimeout: () => {}, clearTimeout: () => {},
+    fetch: async (url) => { if (hello && url.endsWith('/v1/hello')) return { ok: true, status: 200, json: async () => hello }; throw new Error('no network'); },
     chrome: {
       runtime: { id: 'x', openOptionsPage: () => {}, sendMessage: async (m) => (m.type === 'stats' && stats ? { status: 'ok', stats } : null) },
       tabs: {
@@ -46,7 +48,8 @@ async function netflixPopup({ stats = null, meta = META, info = {} } = {}) {
   document.getElementById('seasonBtn').hidden = true;
   vm.createContext(ctx);
   loadHint(ctx);
-  for (const f of ['src/youtube.js', 'src/stats.js', 'src/delivery.js']) vm.runInContext(read(f), ctx, { filename: f });
+  for (const f of ['src/youtube.js', 'src/stats.js', 'src/delivery.js', 'src/yt_captions.js']) vm.runInContext(read(f), ctx, { filename: f });
+  vm.runInContext(read('popup/score.js'), ctx, { filename: 'score.js' });
   vm.runInContext(read('popup/popup.js'), ctx, { filename: 'popup.js' });
   await settle();
   return els;

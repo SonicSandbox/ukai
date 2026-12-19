@@ -68,3 +68,38 @@ test('episode info', () => {
   assert.deepStrictEqual(P.parseEpisodeInfo(['Season 1: Episode 3 The title']), { season: 1, episode: 3, title: 'The title' });
   assert.deepStrictEqual(P.parseEpisodeInfo([]), { season: null, episode: null, title: null });
 });
+
+// ---- YouTube timedtext (UKAI-SCORE: CONTRACT.md v10, rung 1 and 2's captions) ----
+test('YouTube json3 (a manual Japanese track): its events\' segs joined into lines, music marks kept, empty lines gone', () => {
+  const r = P.parseYouTube(fx('sample.json3'));
+  assert.strictEqual(r.format, 'json3');
+  assert.deepStrictEqual(r.cues, [
+    [1.2, 4.04, '♪～'], // (a music mark is text: Surasura's tokenizer decides)
+    [4.1, 7.3, '今日は駅前の喫茶店で友達と待ち合わせです'], // two physical lines, no space between Japanese
+    [7.4, 9.5, '（店員）いらっしゃいませ'],
+    [10.6, 13.2, 'ホットコーヒーを二つください'], // two segs, one line
+    [13.3, 15.1, '[音楽]'],
+  ]); // the window-setup event (no segs) and the "\n"-only event are no lines
+});
+
+test('YouTube srv3 (automatic captions, word by word): each <p> one line, its <s> words joined, entities decoded', () => {
+  const r = P.parseYouTube(fx('sample.srv3'));
+  assert.strictEqual(r.format, 'srv3');
+  assert.deepStrictEqual(r.cues, [
+    [0.32, 3.8, 'えっと今日は雨が降ってますね'],
+    [3.8, 7.92, '傘を持ってくればよかった'],
+    [8, 10, '[音楽]'],
+    [10.1, 12.6, 'トム&ジェリーが好き'],
+  ]); // the appended blank <p a="1"> is no line
+});
+
+test('YouTube: a fmt=vtt answer reads as WebVTT; anything else (JSON of another shape, a page, broken JSON) is nothing', () => {
+  assert.deepStrictEqual(P.parseYouTube('WEBVTT\n\n00:01.000 --> 00:02.500\nこんにちは\n').cues, [[1, 2.5, 'こんにちは']]);
+  assert.strictEqual(P.parseYouTube('{"responseContext": {}}'), null);
+  assert.strictEqual(P.parseYouTube('{"events": '), null);
+  assert.strictEqual(P.parseYouTube('<html><body>YouTube</body></html>'), null);
+  assert.strictEqual(P.parseYouTube(''), null);
+  // CRLF inside a seg, a seg with no text, an event with no duration
+  const r = P.parseYouTube('{"events":[{"tStartMs":500,"segs":[{"utf8":"また\\r\\n明日"},{}]}]}');
+  assert.deepStrictEqual(r.cues, [[0.5, 0.5, 'また明日']]);
+});

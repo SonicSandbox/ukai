@@ -343,3 +343,91 @@ line go. A `409`: its words, and the line asked again.
 
 Older counterparts: a v9 Ukai with an older Surasura — no `can_put_back` on the line: *Send this video* as before. A v9
 Surasura with an older Ukai — the route goes unused; the line's extra field is ignored.
+
+---
+
+# v10: the score before Send, and ▶ Study this now (draft)
+
+`hello` answers `"contract": 10`. For a video **not** in Surasura (its v4 line says `in_library` false and not
+`removed`), Ukai's popup shows how hard it is for this learner before *Send*: `📊 ~23 new · 91% known`, the words
+behind its ?. The number is New arrivals' own estimate of that text, worked out as if the video were first in NOW.
+Nothing is added to the library, placed or counted into a Generate. And ▶ **Study this now** opens Surasura's journey
+page on that one title (or on a video already in the library).
+
+## POST /v1/score/<site>/<id>
+Paired. `<site>` / `<id>` as `GET /v1/stats` takes them. Ukai asks it **by itself when the popup opens** (and again
+when the learner picks another Netflix / Disney+ track), only for a video whose line says it isn't in Surasura.
+
+Body, the text Ukai holds or the player loaded:
+```json
+{"schema": 1, "language": "ja", "title": "the tab's title", "source": "page" | "player",
+ "cues": [[12.34, 15.02, "text"], …], "partial": false, "asr": false}
+```
+`cues` as v1's (seconds, in order, plain text; 1 to 20,000 lines). `partial`: the track is still filling (Disney+'s
+segments). `asr`: YouTube's automatic captions. `source`: `page` (Netflix / Disney+'s held track, or YouTube captions
+the page loaded by itself) or `player` (YouTube captions Ukai asked the player for). `title` optional (≤ 300 chars).
+Ukai sends cues only in a language Surasura has a library for (`hello.languages`) and only the open library's
+(the stats line's `language`).
+
+Or, YouTube only, with no cues: `{"schema": 1, "language": "ja", "title": "…"}` → Surasura's own downloader fetches
+**that one video's caption text** (no video, no audio): only with its switch on and its risk tick given, for a video
+whose page names a Japanese audio or auto-caption track (Ukai's `audioOf`), at most once per video a day (a second ask
+that day answers from the first fetch, no second call) and at most 20 fetched by itself a day. Add `"press": true`
+when the learner pressed for it (past the day's 20: the line offers the press).
+
+→ `200 {"ok": true, "pct": 91, "band": "ok", "score": "words", "new": 23, "new_words": ["…"], "new_more": 13,
+   "lines": 412, "partial": false, "asr": false, "fresh": true, "why": null, "study": true,
+   "source": "page" | "player" | "download"}`
+- `pct` / `band` / `score` / `fresh` / `why` as v4's line. `new`: *N new if watched next* (New arrivals' figure);
+  `null` with no Generate yet (`why` `"not counted: Generate first"`, `study` false). `new_words`: at most 10, the
+  most used first; `new_more` the rest (`len(new_words) + new_more == new`). `lines`: the lines read.
+  `study`: ▶ can open for it.
+→ `200 {"ok": true, "pending": "counting" | "transcript"}` — no figure yet: Surasura's counter is starting, or the
+  caption text is being fetched. Ask `GET` below.
+→ `200 {"ok": true, "none": "no-captions" | "no-words"}` — the fetch found no caption text; or every line was music
+  marks / no word.
+→ `409 {"why", "kind": "in"}` the video is in the library or Removed (its v4 line is the figure) ·
+  `409 {"why", "kind": "risk"}` a fetch, the risk tick not given · `409 {"why", "kind": "cap"}` a fetch past the day's
+  20 without `press` · `409 {"why", "kind": "refused"}` the downloader absent or off, YouTube's hold (its words, its
+  time), another fetch running, or a language that isn't the open library's ("Your open library is Chinese") ·
+  `400` a body it can't take · `401` / `403` · `503` no library open, or busy.
+→ `404` (`"why": "no such route"`): **a Surasura before v10.** Ukai shows v4's *Not in Surasura* line, nothing else.
+
+## GET /v1/score/<site>/<id>
+→ the answer kept for the last `POST` (any of the shapes above), or `404 {"kind": "none"}` when none was asked. Ukai
+asks it every 2 s while a `pending` answer stands and the popup is open, for 60 s at most.
+
+## POST /v1/study/<site>/<id>
+Paired. Body `{"schema": 1}`. Opens Surasura's journey page on this one title in the default browser, as if it were
+first in NOW: its new words, each with the line from this video its card would use. The text is the last score's (or,
+for a video in the library, its own file). Nothing is added to the library.
+→ `200 {"ok": true, "opened": true}` · `200 {"ok": true, "pending": "counting"}` (ask again in 2 s) ·
+  `409 {"why", "kind": "none"}` no score kept, or no new words · `409 {"why", "kind": "no-plan"}` no Generate yet ·
+  `400` · `401` / `403` · `503`.
+
+## v4's line: `study`
+`GET /v1/stats/<site>/<id>` for a video in the library also carries `"study": true` when ▶ can open for it.
+
+## What Ukai shows (words PROVISIONAL)
+The line sits where *Not in Surasura* sits today (Netflix / Disney+: above the track picker).
+- `⏳ scoring…` while it is asked; `📊 ~23 new · 91% known` (the % in its band's colour); its ? "If you watch it next:
+  about 23 words you don't know yet. 91% of its words you know already.", the words, then "From 412 lines of its
+  Japanese captions. Nothing is added until you Send it." (`so far` when `partial`, `automatic captions` when `asr`).
+- No Generate yet: `📊 91% known · — new`. A YouTube video with no captions from the page or the player and no risk
+  tick: `📊 Turn on Japanese captions to see how hard it is`, the tick in place above *Send* (v8). Past the day's 20:
+  a `📊 How hard is it?` press. Otherwise a dash and the reason (`— No Japanese captions`, the hold's words, `— Your
+  open library is Chinese`, `— Turn on Japanese subtitles to see how hard it is`). Surasura not running:
+  `⏳ Start Surasura to see how hard it is`.
+- ▶ **Study this now** beside *Send* when the answer says `study`, and under v4's line of a video in Surasura with
+  `study`. Pressed: the video pauses in its tab, ▶ reads `⏳ Opening…`, one note: "Its words open in your browser;
+  close that tab to come back."
+- The toolbar badge never shows a score.
+
+YouTube's captions, in this order, the next only when the one before gave nothing: (1) the `/api/timedtext` answer the
+page's player already loaded in the library's language (Ukai only listens); (2) at the popup's open, on that tab only,
+Ukai asks the player to load its caption track in the library's language (the manual track before `asr`), then puts
+the learner's caption state back (once per video a day; never a live stream); (3) the fetch above. A translated track
+(`tlang`) never counts.
+
+Older counterparts: a v10 Ukai with an older Surasura — the `POST` answers 404: v4's line, no score, no ▶. A v10
+Surasura with an older Ukai — the routes go unused; `study` on the line is ignored.
