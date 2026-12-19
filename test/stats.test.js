@@ -42,9 +42,10 @@ test('the line: the % in its band, N new and the cards; its words behind *48 new
   assert.strictEqual(S.parts(Object.assign({}, IN, { cards: 0 })).rest, '48 new');
   const stale = S.parts(Object.assign({}, IN, { new: null, new_words: [], new_more: 0, fresh: false, why: 'stale: x' }));
   assert.strictEqual(stale.rest, '— new · 🃏 12 cards');
-  // not current: no % (a dash, never the last figure as today's), no colour, and the line says only "In Surasura"
-  assert.deepStrictEqual([stale.pct, stale.band, stale.bare, stale.cards], ['—', 'plain', true, '🃏 12 cards']);
-  assert.deepStrictEqual(S.badge(Object.assign({}, IN, { fresh: false })), { text: '' });
+  // not current (W2): the % still, in its band (the plan's own per-file count, as Surasura's row paints it); only
+  // *N new* waits for a Generate — the icon's mark too
+  assert.deepStrictEqual([stale.pct, stale.band, stale.bare, stale.cards], ['72%', 'warn', false, '🃏 12 cards']);
+  assert.strictEqual(S.badge(Object.assign({}, IN, { fresh: false })).text, '72%');
   assert.strictEqual(S.parts(IN).bare, false);
   assert.ok(stale.hint.startsWith('Generate in Surasura'));
   assert.ok(stale.hint.includes('🌱 Young\n約束 · 先輩'), 'nothing to press: the young words stay in the ?');
@@ -198,4 +199,20 @@ test('getStats: a 401 forgets the token it was sent with', async (t) => {
   t.after(() => { if (had) globalThis.chrome = old; else delete globalThis.chrome; });
   assert.strictEqual((await D.getStats('t', 'netflix', '81947281', async () => answer(401, { ok: false }))).status, 'badtoken');
   assert.deepStrictEqual(mem, { lostToken: true });
+});
+
+test('while Surasura still brings a video in or counts it, the popup\'s line asks again within a second, then every ten', () => {
+  // UKAI-FAST: a count is a second or two once the captions are in — the line waited 10 s for each look before. A wait
+  // that runs on past a minute (a long download, Surasura busy) goes back to every 10 s: never a look a second for long.
+  // A transcript still downloading (yt-dlp, maybe held by YouTube for an hour) is asked at the score's own pace, never
+  // every second.
+  assert.strictEqual(S.againIn(0, 'counting'), 1000);
+  assert.strictEqual(S.againIn(59999, 'counting'), 1000);
+  assert.strictEqual(S.againIn(60000, 'counting'), 10000);
+  assert.strictEqual(S.againIn(10 * 60000, 'counting'), 10000);
+  assert.strictEqual(S.againIn(0, 'transcript'), D.PENDING_EVERY);
+  assert.strictEqual(S.againIn(59999, 'transcript'), 2000);
+  assert.strictEqual(S.againIn(60000, 'transcript'), 10000);
+  assert.strictEqual(S.againIn(0, 'something-new'), 2000);          // (a pending Ukai doesn't know: never the fast one)
+  assert.ok(S.AGAIN_SOON_MS <= 1000 && S.AGAIN_LATE_MS === 10000 && S.AGAIN_MS === 5000); // (#35's W14 pace kept its name)
 });

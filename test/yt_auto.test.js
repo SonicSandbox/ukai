@@ -47,6 +47,10 @@ test('Y1: Japanese subtitles alone never count; an English video with a Japanese
   assert.strictEqual(Y.audioOf(Y.summary(subsOnly, 'dQw4w9WgXcQ')), 'other');
   const dub = response({ id: 'aqz-KE-bpKQ', title: 'Big Buck Bunny', asr: ['en'], audio: { 'en.4': true, 'ja.10': false } });
   assert.strictEqual(Y.audioOf(Y.summary(dub, 'aqz-KE-bpKQ')), 'other');
+  // (UKAI-PHONE-PROBE) an English video with a Japanese auto-dub: YouTube's speech track heard the dub (`a.ja`), its
+  // default audio is English — the audio list decides first
+  const autoDub = response({ id: 'aqz-KE-bpKQ', title: 'Big Buck Bunny', asr: ['ja'], audio: { 'en.4': true, 'ja.10': false } });
+  assert.strictEqual(Y.audioOf(Y.summary(autoDub, 'aqz-KE-bpKQ')), 'other');
 });
 
 test('Y1: no signal at all, or a stream live now, is never added (no transcript to fetch yet)', () => {
@@ -115,6 +119,19 @@ test('nothing is asked: the option off, not Japanese, not paired, a Surasura bef
   }
   assert.strictEqual(await Y.opened(env(), 'not-an-id', 'ja'), 'failed');
   assert.strictEqual(await Y.opened(env(), V + '; drop', 'ja'), 'failed');
+});
+
+// W7 (FRICTION-UKAI): YouTube's wait is never a day-long skip — an older Surasura's 409 kind 'held' is "later" (the next
+// open asks again); a Surasura at v12 keeps the link itself and answers ok, `held`: added and followed as any add
+test('W7: YouTube\'s wait is "later", never skipped for a day; a link Surasura kept through it is added', async () => {
+  const e = env({ add: () => ({ status: 'refused', kind: 'held', why: 'YouTube says wait: in by itself after Sat 19:32' }) });
+  assert.strictEqual(await Y.opened(e, V, 'ja'), 'later');
+  assert.ok(!e.local.ytSkip || !(V in e.local.ytSkip), 'no day-long skip');
+  assert.strictEqual(await Y.opened(e, V, 'ja'), 'later', 'the next open asks again');
+  assert.strictEqual(e.did.adds.length, 2);
+  const k = env({ add: () => ({ status: 'ok', queued: 1, held: true }) });
+  assert.strictEqual(await Y.opened(k, V, 'ja'), 'added');
+  assert.strictEqual(k.local.ytAuto[V].state, 'added');
 });
 
 test('a no from Surasura (downloader off, no risk OK, in already) is not asked again for a day', async () => {
