@@ -55,6 +55,7 @@ async function openPopup(url, { answer = { status: 'ok', queued: 1 }, stored = {
     putBack: async (token, video) => { backs.push([token, video]); return back; },
   };
   document.getElementById('yt').hidden = true; // as popup.html has it
+  vm.runInContext(read('popup/words.js'), ctx, { filename: 'words.js' });
   vm.runInContext(read('popup/score.js'), ctx, { filename: 'score.js' });
   vm.runInContext(read('popup/popup.js'), ctx, { filename: 'popup.js' });
   await settle();

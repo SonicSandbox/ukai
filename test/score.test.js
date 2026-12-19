@@ -6,19 +6,17 @@
 // video, a 404 hides it). Ukai fetches nothing but 127.0.0.1.
 const test = require('node:test');
 const assert = require('node:assert');
-const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const S = require('../src/stats.js');
 const D = require('../src/delivery.js');
 
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-const { makeDom, loadHint, words, hintOf, all } = require('./fakedom.js');
+const { words, hintOf, all } = require('./fakedom.js');
 const plain = (x) => JSON.parse(JSON.stringify(x));
+// the popup end to end (test/popuphost.js) and Surasura's figure for a video not in the library (CONTRACT.md v10's example)
+const { popup, FIG, YT, VID, NF, NOT_IN, RISK_OK, CUES, settle, later } = require('./popuphost.js');
 
-// Surasura's figure for a video not in the library (CONTRACT.md v10's example)
-const FIG = { ok: true, pct: 91, band: 'ok', score: 'words', new: 23, new_words: ['怪我', '届く', '仕方', '迷惑', '約束', '勘違い', '確か', '偉い', '本当に', '頼む'],
-  new_more: 13, lines: 412, partial: false, asr: false, fresh: true, why: null, study: true, source: 'page' };
 const ok = (a) => ({ status: 'ok', answer: Object.assign({}, FIG, a) });
 const line = (P) => P.lead + P.pct + P.tail;
 
@@ -35,8 +33,10 @@ test('② the score: ~N new · the % in its band; the ? its two figures, the wor
   assert.strictEqual(line(P), '📊 ~23 new · 91% known');
   assert.deepStrictEqual([P.pct, P.band, P.study, P.press, P.tick], ['91%', 'ok', true, false, false]);
   assert.strictEqual(P.hint, 'If you watch it next: about 23 words you don\'t know yet. 91% of its words you know already.\n\n' +
-    '怪我 · 届く · 仕方 · 迷惑 · 約束 · 勘違い · 確か · 偉い · 本当に · 頼む · +13 more\n\n' +
     'From 412 lines of its Japanese captions. Nothing is added until you Send it.');
+  // UKAI-POPUP: its words behind the *~23 new ›* press (most used first, +N more), no longer in the ?
+  assert.deepStrictEqual([P.newBit, P.lists.length, P.lists[0].words.map((w) => w[0]).join(' · '), P.lists[0].more],
+    ['~23 new', 1, '怪我 · 届く · 仕方 · 迷惑 · 約束 · 勘違い · 確か · 偉い · 本当に · 頼む', 13]);
   // the band as Surasura sends it; an unknown band is the plain ink
   assert.strictEqual(S.scoreParts(ok({ pct: 64, band: 'warn' }), { language: 'ja' }).band, 'warn');
   assert.strictEqual(S.scoreParts(ok({ band: 'odd' }), { language: 'ja' }).band, 'plain');
@@ -53,7 +53,8 @@ test('② the lines read: "so far" while the track still fills, "automatic capti
   const P = S.scoreParts(ok({ partial: true, lines: 212, new: 1, new_words: ['怪我'], new_more: 0 }), { language: 'ja', site: 'disneyplus' });
   assert.strictEqual(line(P), '📊 ~1 new so far · 91% known');
   assert.match(P.hint, /about 1 word you don't know yet/);
-  assert.match(P.hint, /\n\n怪我\n\nFrom 212 lines so far of its Japanese subtitles\./);
+  assert.match(P.hint, /\n\nFrom 212 lines so far of its Japanese subtitles\./);
+  assert.deepStrictEqual([P.newBit, P.lists[0].words], ['~1 new so far', [['怪我', '']]]);
   assert.match(S.scoreParts(ok({ asr: true }), { language: 'ja', site: 'youtube' }).hint, /From 412 lines of its automatic Japanese captions\./);
   assert.match(S.scoreParts(ok({ lines: 1 }), { language: 'zh', site: 'youtube' }).hint, /From 1 line of its Chinese captions\./);
 });
@@ -191,100 +192,6 @@ test('the loop gives up after 60 s, never asking past it', async () => {
 });
 
 // ---- the popup, end to end over a fake Surasura ----
-const YT = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
-const VID = 'dQw4w9WgXcQ';
-const NF = 'https://www.netflix.com/watch/81947283';
-const NOT_IN = { ok: true, in_library: false, language: 'ja' };
-const RISK_OK = { ok: true, ticked: true, words: 'I understand the risks', tip: 'For your own study only.', why: null };
-const CUES = [[4.1, 7.3, '今日は駅前の喫茶店で友達と待ち合わせです'], [10.6, 13.2, 'ホットコーヒーを二つください']];
-const settle = async (n = 60) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
-const later = async (ms = 60) => { await new Promise((r) => setTimeout(r, ms)); await settle(); };
-
-// popup/popup.js with Surasura answering `score(method, body, calls)` / `study()` on the door; `stats` the episode line
-// (or a status like 'offline'); `page` the YouTube tab's answers (ytPage / ytHeard / ytAsk) or Netflix's state
-function popup(url, {
-  stats = NOT_IN, hello = { app: 'surasura', contract: 10, languages: ['ja', 'zh'] }, risk = RISK_OK,
-  score = () => [200, FIG], study = () => [200, { ok: true, opened: true }], yt = {}, nf = {}, store = {}, title = '駅前の喫茶店 - YouTube',
-} = {}) {
-  const { document, els } = makeDom();
-  const door = [], tabMsgs = [], logs = [];
-  let tickedNow = risk && risk.ticked;
-  const local = Object.assign({ token: 'T' }, store);
-  const session = {};
-  const area = (o) => ({
-    get: async (k) => Object.fromEntries([].concat(k).filter((x) => x in o).map((x) => [x, o[x]])),
-    set: async (v) => { Object.assign(o, v); }, remove: async (k) => { for (const x of [].concat(k)) delete o[x]; },
-  });
-  const fetchFn = async (u, opts = {}) => {
-    const p = u.replace(/^http:\/\/127\.0\.0\.1:\d+/, '');
-    door.push({ url: u, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : undefined });
-    if (!/^http:\/\/127\.0\.0\.1:2763[1-5]\//.test(u)) throw new Error('not loopback: ' + u);
-    if (p === '/v1/hello') { if (!hello) throw new TypeError('Failed to fetch'); return answer(200, hello); }
-    if (p === '/v1/youtube/risk') {
-      if (opts.method === 'POST') tickedNow = JSON.parse(opts.body).ticked;
-      return risk ? answer(200, Object.assign({}, risk, { ticked: tickedNow, why: tickedNow ? null : 'needs your OK' })) : answer(404, {});
-    }
-    if (p.startsWith('/v1/score/')) { const [c, b] = score(opts.method || 'GET', opts.body ? JSON.parse(opts.body) : null, door); return answer(c, b); }
-    if (p.startsWith('/v1/study/')) { const [c, b] = study(door); return answer(c, b); }
-    if (p === '/v1/youtube') return answer(200, { ok: true, queued: 1 });
-    return answer(404, { why: 'no such route' });
-  };
-  const ytAnswers = Object.assign({ page: { video: VID, live: false, audio: 'ja', tracks: [{ lang: 'ja', asr: true }] }, heard: null,
-    ask: { asked: true, heard: { lang: 'ja', asr: true, cues: CUES }, restored: true } }, yt);
-  const EP = Object.assign({ site: 'netflix', videoId: '81947283', url: NF, docTitle: 'The Confidence Man JP', info: {},
-    tracks: [{ key: 'ja-key', language: 'ja', count: 2 }, { key: 'en-key', language: 'en', count: 1 }] }, nf.state || {});
-  const nfCues = Object.assign({ 'ja-key': CUES, 'en-key': [[1, 2, 'Good morning']] }, nf.cues || {});
-  const realSet = setTimeout;
-  const ctx = {
-    document, console, Promise, Object, JSON, URL, Date, Array, String, Number, Error, AbortController, encodeURIComponent,
-    setTimeout: (f, ms) => (f.name === 'queueLoop' ? 0 : realSet(f, Math.min(ms || 0, 5))), clearTimeout,
-    fetch: fetchFn,
-    chrome: {
-      runtime: {
-        id: 'x', openOptionsPage: () => {},
-        sendMessage: async (m) => {
-          if (m.type === 'runLog') { logs.push(m); return { ok: true }; }
-          if (m.type === 'stats') return typeof stats === 'string' ? { status: stats } : { status: 'ok', stats: typeof stats === 'function' ? stats() : stats };
-          return { ok: true };
-        },
-      },
-      tabs: {
-        query: async () => [{ id: 1, url, title }],
-        sendMessage: async (_id, m) => {
-          tabMsgs.push(m);
-          if (m.type === 'ytPage') return { page: ytAnswers.page };
-          if (m.type === 'ytHeard') return { heard: typeof ytAnswers.heard === 'function' ? ytAnswers.heard() : ytAnswers.heard };
-          if (m.type === 'ytAsk') return ytAnswers.ask;
-          if (m.type === 'getState') return EP;
-          if (m.type === 'getMeta') return { meta: null };
-          if (m.type === 'getCues') return { cues: nfCues[m.key] };
-          return { ok: true };
-        },
-      },
-      storage: { local: area(local), session: area(session), onChanged: { addListener: () => {} } },
-    },
-    initPair: () => ({ need: () => {} }),
-    initMining: async () => null,
-  };
-  ctx.self = ctx;
-  document.getElementById('found').hidden = true; // as popup.html has them
-  document.getElementById('seasonBtn').hidden = true;
-  document.getElementById('yt').hidden = true;
-  document.getElementById('track').value = 'ja-key'; // (a select shows its first option)
-  vm.createContext(ctx);
-  loadHint(ctx);
-  for (const f of ['src/youtube.js', 'src/stats.js', 'src/delivery.js', 'src/yt_captions.js', 'popup/score.js', 'popup/popup.js']) {
-    vm.runInContext(read(f), ctx, { filename: f });
-  }
-  // the line's words in reading order (its ? left out)
-  const text = (el) => el.children.map((c) => (c.nodeType === 3 ? c.textContent : c.className === 'q' ? '' : text(c))).join('');
-  const statsLine = () => (els.stats.children[0] ? text(els.stats.children[0]) : '');
-  const scorePosts = () => door.filter((d) => d.url.includes('/v1/score/') && d.method === 'POST').map((d) => d.body);
-  const ytButtons = () => els.yt.children.filter((b) => b.tagName === 'button' && !b.hidden).map((b) => b.textContent);
-  const studyYt = () => els.yt.children.find((b) => b.className === 'study');
-  const studyNf = () => els.sendParts.children.find((b) => b.className === 'study');
-  return { els, door, tabMsgs, logs, local, statsLine, scorePosts, ytButtons, studyYt, studyNf };
-}
 
 test('YouTube ① then ②: the popup opens, the line says scoring, then the score; ▶ beside Send', async () => {
   let answer = null;
@@ -295,7 +202,7 @@ test('YouTube ① then ②: the popup opens, the line says scoring, then the sco
   assert.ok(!p.ytButtons().includes('▶ Study this now'));
   answer = [200, FIG];
   await later();
-  assert.strictEqual(p.statsLine(), '📊 ~23 new · 91% known');
+  assert.strictEqual(p.statsLine(), '📊 ~23 new › · 91% known');
   const band = all(p.els.stats).find((e) => e.tagName === 'b');
   assert.deepStrictEqual([band.className, band.textContent], ['band-ok', '91%']);
   assert.match(hintOf(p.els.stats.children[0]), /^If you watch it next: about 23 words/);
@@ -344,7 +251,7 @@ test('YouTube rung 3 without the risk tick: ③ "Turn on Japanese captions", the
   await box.onchange();
   await later();
   assert.strictEqual(p.scorePosts().length, 2, 'asked again by itself');
-  assert.strictEqual(p.statsLine(), '📊 ~23 new · 91% known');
+  assert.strictEqual(p.statsLine(), '📊 ~23 new › · 91% known');
 });
 
 test('YouTube past the day\'s 20 fetches: a 📊 press, and its press asks with "press": true', async () => {
@@ -356,7 +263,7 @@ test('YouTube past the day\'s 20 fetches: a 📊 press, and its press asks with 
   await b.onclick();
   await later();
   assert.deepStrictEqual(p.scorePosts().map((x) => x.press), [undefined, true]);
-  assert.strictEqual(p.statsLine(), '📊 ~23 new · 91% known');
+  assert.strictEqual(p.statsLine(), '📊 ~23 new › · 91% known');
 });
 
 test('pending: the line stays "scoring" and asks GET until the figure', async () => {
@@ -366,7 +273,7 @@ test('pending: the line stays "scoring" and asks GET until the figure', async ()
   await later(40);
   await later(80);
   assert.strictEqual(gets, 3);
-  assert.strictEqual(p.statsLine(), '📊 ~23 new · 91% known');
+  assert.strictEqual(p.statsLine(), '📊 ~23 new › · 91% known');
 });
 
 test('an older Surasura (contract before 10): today\'s "Not in Surasura", no ▶, and the player is never asked', async () => {
@@ -400,12 +307,12 @@ test('a video in Surasura: no score asked (its line is the figure); ▶ under th
   const p = popup(YT, { stats: Object.assign({ study: true }, IN) });
   await later();
   assert.deepStrictEqual(p.scorePosts(), []);
-  const b = p.els.stats.children[1];
+  const b = p.els.stats.children[2]; // (after the line and its fold's list)
   assert.deepStrictEqual([b.tagName, b.textContent, b.className], ['button', '▶ Study this now', 'study']);
   assert.ok(!p.ytButtons().includes('▶ Study this now'), 'one ▶, under the line');
   const old = popup(YT, { stats: IN });
   await later();
-  assert.strictEqual(old.els.stats.children.length, 1, 'no `study` (an older Surasura): no ▶');
+  assert.ok(!old.els.stats.children.some((c) => c.className === 'study'), 'no `study` (an older Surasura): no ▶');
 });
 
 test('a video in his Removed is not scored (its line has its figures)', async () => {
@@ -477,7 +384,7 @@ test('Netflix ⑥: the chosen Japanese track\'s cues are scored at the open; ▶
   const p = popup(NF);
   await later();
   assert.deepStrictEqual(p.scorePosts(), [{ schema: 1, language: 'ja', title: 'The Confidence Man JP', source: 'page', cues: CUES, partial: false, asr: false }]);
-  assert.strictEqual(p.statsLine(), '📊 ~23 new · 91% known');
+  assert.strictEqual(p.statsLine(), '📊 ~23 new › · 91% known');
   assert.match(hintOf(p.els.stats.children[0]), /From 412 lines of its Japanese subtitles\./);
   const b = p.studyNf();
   assert.strictEqual(b.hidden, false);
