@@ -141,11 +141,11 @@ test('a late answer for the video the tab left never marks the next one', async 
   assert.strictEqual(bg.badges[7], undefined);
 });
 
-test('figures not current: no mark; Surasura too old for the line: asked once, then quiet', async () => {
+test('figures not current: the % still (W2); Surasura too old for the line: asked once, then quiet', async () => {
   const stale = load({ answer: () => ({ status: 200, body: Object.assign({}, STATS, { fresh: false, why: 'stale: x' }) }) });
   stale.on.updated(7, { url: NF });
   await settle();
-  assert.strictEqual(stale.badges[7].text, '');
+  assert.strictEqual(stale.badges[7].text, STATS.pct + '%');
   const old = load({ answer: () => ({ status: 404, body: { ok: false } }) });
   old.on.updated(7, { url: NF });
   await settle();
