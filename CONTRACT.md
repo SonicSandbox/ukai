@@ -466,3 +466,32 @@ the one watch link (`urls` of exactly one `https://www.youtube.com/watch?v=<11>`
   doesn't use (another language, too few lines, a partial track) → the link's route as before (`{"queued": 1}` or its
   refusals). A 400 → Ukai sends the link alone, once.
 - No captions → the body of v10, today's route.
+
+## v12 — YouTube's wait kept, where a title is, ✓ Known (FRICTION-UKAI, 2026-12-19)
+
+`hello`'s `contract` is 12. Nothing Ukai shows carries the hold's sentence any more (the bot check, "send it again
+after"): YouTube's wait is one small ⏳ whose tip says it in a few words.
+
+- **The wait.** `GET /v1/youtube/risk` adds `"hold": {"until": <epoch s>, "tip": "YouTube says wait: in by itself
+  after Sat 19:32"}` while it runs, else `null`; its `why` never carries it. Ukai draws the ⏳ beside Send (its tip the
+  `tip`), Send stays. `POST /v1/youtube` during the wait (no page captions) answers 200 `{"ok", "queued": n, "held":
+  true}`: Surasura keeps the link and runs it once, by itself, when the wait ends (the same checks then) — the Send's
+  line is `✓ Sent to Surasura` + ⏳. An older Surasura's 409 `kind: "held"` is "later" for the automatic add (asked at
+  the next open), never a day-long skip. The score's 409 `kind: "held"` draws the no-captions line (Turn CC on).
+- **The line.** `GET /v1/stats` adds `tier` (`now` · `soon` · `goal` · `graduated` · `arrivals`), `since` `{"pct",
+  "day"}` (its % when it came in, when that moved) and `pending: "held"` (kept through the wait). Ukai: the ✓'s tip
+  `In Surasura · NOW` (+ `↑ 71% → 88% since Nov 3`); a Finished title `88% known · 🏁 Finished` (its own %, New
+  arrivals' worker's estimate); the % shown with the plan stale (only *N new* waits); the icon's mark for a Removed
+  video too, and for one not in Surasura the kept score's % (`GET /v1/score`, read only).
+- **The subtitle.** `POST /v1/online-subtitle` adds `tier`: `✓ Added · 🆕 New arrivals`.
+- **✓ Known.** `POST /v1/words/mark` `{"schema": 1, "lang", "word", "mark": "known" | ""}` → `{"ok", "done",
+  "undo_id"}` and `POST /v1/words/undo` `{"schema": 1, "lang", "undo_id"}` → `{"ok", "done"}`: the journey page's own
+  `words/mark` / `words/undo` (written as the word card's; an `undo_id` of an earlier Surasura is refused). A word of
+  the *N new ›* list (🆕 only) gets a ✓; its ↩ takes back that one write. 400 (a body it can't take, a language with no
+  journey, a refused undo), 409 (a write that failed), 503 (busy, no window yet), 404 (an older Surasura: no ✓).
+- **Ukai alone:** Connect with Surasura not running keeps asking by itself (`⏳ Start Surasura: Ukai connects by
+  itself`, Cancel; 10 min); the score never gives up while the popup is open (no "open Ukai again"); after a YouTube
+  Send the line comes back by itself.
+
+Older counterparts: a v12 Ukai with an older Surasura — no ⏳ (no `hold`), no ✓ (no route), the line as before. A v12
+Surasura with an older Ukai — `held`, `hold`, `tier`, `since` go unused; a Send in the wait still lands by itself.

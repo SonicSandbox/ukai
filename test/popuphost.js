@@ -26,6 +26,7 @@ const later = async (ms = 60) => { await new Promise((r) => setTimeout(r, ms)); 
 function popup(url, {
   stats = NOT_IN, hello = { app: 'surasura', contract: 10, languages: ['ja', 'zh'] }, risk = RISK_OK,
   score = () => [200, FIG], study = () => [200, { ok: true, opened: true }], yt = {}, nf = {}, store = {}, title = '駅前の喫茶店 - YouTube',
+  again = false, words = null, send = () => [200, { ok: true, queued: 1 }],
 } = {}) {
   const { document, els } = makeDom();
   const door = [], tabMsgs = [], logs = [];
@@ -47,7 +48,8 @@ function popup(url, {
     }
     if (p.startsWith('/v1/score/')) { const [c, b] = score(opts.method || 'GET', opts.body ? JSON.parse(opts.body) : null, door); return answer(c, b); }
     if (p.startsWith('/v1/study/')) { const [c, b] = study(door); return answer(c, b); }
-    if (p === '/v1/youtube') return answer(200, { ok: true, queued: 1 });
+    if (p === '/v1/youtube') { const [c, b] = send(JSON.parse(opts.body)); return answer(c, b); }
+    if (p.startsWith('/v1/words/') && words) { const [c, b] = words(p, JSON.parse(opts.body)); return answer(c, b); }
     return answer(404, { why: 'no such route' });
   };
   const ytAnswers = Object.assign({ page: { video: VID, live: false, audio: 'ja', tracks: [{ lang: 'ja', asr: true }] }, heard: null,
@@ -58,7 +60,8 @@ function popup(url, {
   const realSet = setTimeout;
   const ctx = {
     document, console, Promise, Object, JSON, URL, Date, Array, String, Number, Error, AbortController, encodeURIComponent,
-    setTimeout: (f, ms) => (f.name === 'queueLoop' ? 0 : realSet(f, Math.min(ms || 0, 5))), clearTimeout,
+    // (the queue's loop never runs here; the score's asks again by itself, W14, only where a test turns `again` on)
+    setTimeout: (f, ms) => (f.name === 'queueLoop' || (f.name === 'scoreAgain' && !again) ? 0 : realSet(f, Math.min(ms || 0, 5))), clearTimeout,
     fetch: fetchFn,
     chrome: {
       runtime: {

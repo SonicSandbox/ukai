@@ -121,6 +121,19 @@ test('nothing is asked: the option off, not Japanese, not paired, a Surasura bef
   assert.strictEqual(await Y.opened(env(), V + '; drop', 'ja'), 'failed');
 });
 
+// W7 (FRICTION-UKAI): YouTube's wait is never a day-long skip — an older Surasura's 409 kind 'held' is "later" (the next
+// open asks again); a Surasura at v12 keeps the link itself and answers ok, `held`: added and followed as any add
+test('W7: YouTube\'s wait is "later", never skipped for a day; a link Surasura kept through it is added', async () => {
+  const e = env({ add: () => ({ status: 'refused', kind: 'held', why: 'YouTube says wait: in by itself after Sat 19:32' }) });
+  assert.strictEqual(await Y.opened(e, V, 'ja'), 'later');
+  assert.ok(!e.local.ytSkip || !(V in e.local.ytSkip), 'no day-long skip');
+  assert.strictEqual(await Y.opened(e, V, 'ja'), 'later', 'the next open asks again');
+  assert.strictEqual(e.did.adds.length, 2);
+  const k = env({ add: () => ({ status: 'ok', queued: 1, held: true }) });
+  assert.strictEqual(await Y.opened(k, V, 'ja'), 'added');
+  assert.strictEqual(k.local.ytAuto[V].state, 'added');
+});
+
 test('a no from Surasura (downloader off, no risk OK, in already) is not asked again for a day', async () => {
   for (const [answer, did] of [[{ status: 'refused', why: 'Surasura\'s YouTube downloader is off' }, 'refused'],
     [{ status: 'ok', queued: 0, removed: false }, 'in']]) {

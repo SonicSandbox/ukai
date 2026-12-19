@@ -122,8 +122,10 @@
       await env.set('ytAuto', trim(all, env.now()));
       // Surasura said no to this video (in already; the downloader off, its tick not given, the link already running):
       // not asked again for a day. In his Removed: followed, never skipped (each open is followed: a real watch brings
-      // it back). Not answering / busy: nothing kept, the next open asks again.
-      if ((r.status === 'ok' && !added && !removed) || r.status === 'refused' || r.status === 'rejected') {
+      // it back). Not answering / busy, or YouTube's wait (an older Surasura's 409 kind 'held'; since v12 it keeps the
+      // link itself): nothing kept, the next open asks again (W7).
+      const held = r.status === 'refused' && r.kind === 'held';
+      if ((r.status === 'ok' && !added && !removed) || (r.status === 'refused' && !held) || r.status === 'rejected') {
         const skip = (await env.get('ytSkip')) || {};
         const now = env.now();
         for (const k of Object.keys(skip)) if (skip[k] <= now) delete skip[k];
@@ -133,8 +135,8 @@
       if (added) return 'added';
       if (removed) return 'removed';
       if (r.status === 'ok') return 'in';
-      if (r.status === 'refused') return 'refused';
-      if (r.status === 'busy' || r.status === 'offline' || r.status === 'badtoken') return 'later';
+      if (r.status === 'refused' && !held) return 'refused';
+      if (held || r.status === 'busy' || r.status === 'offline' || r.status === 'badtoken') return 'later';
       return 'failed';
     });
   }
