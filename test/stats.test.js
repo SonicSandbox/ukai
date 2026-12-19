@@ -200,3 +200,19 @@ test('getStats: a 401 forgets the token it was sent with', async (t) => {
   assert.strictEqual((await D.getStats('t', 'netflix', '81947281', async () => answer(401, { ok: false }))).status, 'badtoken');
   assert.deepStrictEqual(mem, { lostToken: true });
 });
+
+test('while Surasura still brings a video in or counts it, the popup\'s line asks again within a second, then every ten', () => {
+  // UKAI-FAST: a count is a second or two once the captions are in — the line waited 10 s for each look before. A wait
+  // that runs on past a minute (a long download, Surasura busy) goes back to every 10 s: never a look a second for long.
+  // A transcript still downloading (yt-dlp, maybe held by YouTube for an hour) is asked at the score's own pace, never
+  // every second.
+  assert.strictEqual(S.againIn(0, 'counting'), 1000);
+  assert.strictEqual(S.againIn(59999, 'counting'), 1000);
+  assert.strictEqual(S.againIn(60000, 'counting'), 10000);
+  assert.strictEqual(S.againIn(10 * 60000, 'counting'), 10000);
+  assert.strictEqual(S.againIn(0, 'transcript'), D.PENDING_EVERY);
+  assert.strictEqual(S.againIn(59999, 'transcript'), 2000);
+  assert.strictEqual(S.againIn(60000, 'transcript'), 10000);
+  assert.strictEqual(S.againIn(0, 'something-new'), 2000);          // (a pending Ukai doesn't know: never the fast one)
+  assert.ok(S.AGAIN_SOON_MS <= 1000 && S.AGAIN_LATE_MS === 10000 && S.AGAIN_MS === 5000); // (#35's W14 pace kept its name)
+});
