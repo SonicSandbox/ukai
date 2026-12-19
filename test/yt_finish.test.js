@@ -141,3 +141,74 @@ test('a bad message keeps nothing', async () => {
   }
   assert.strictEqual(await F.progress(e, 'youtube', 'not-an-id', 1, e.now(), { reach: 1, covered: 1, length: L }), false);
 });
+
+// ---- review fixes (UKAI-WATCH-FIRST s2) ----
+
+test('the finish is sent as it was when it finished: later sittings (50 kept) or a new length never undo it', async () => {
+  const e = env();
+  await F.studied(e, 'youtube', V, '');
+  assert.strictEqual(await F.progress(e, 'youtube', V, 1, e.now(), { reach: 1310, covered: 1310, length: L }), 'finished');
+  e.answer = { status: 'offline' };
+  await F.send(e);
+  for (let i = 0; i < 60; i++) { // Surasura closed, the video opened again and again for a moment: the oldest sittings go
+    e.tick(60000);
+    await F.progress(e, 'youtube', V, 2, e.now(), { reach: 5, covered: 5, length: i === 59 ? 600 : L });
+  }
+  e.answer = { status: 'ok', done: true };
+  e.tick(2 * 60 * 60000);
+  assert.deepStrictEqual((await F.send(e)).sent, [V]);
+  const body = e.posts[e.posts.length - 1][2];
+  assert.strictEqual(body.length, L);
+  assert.ok(body.reach >= 0.9 && body.reach <= 1 && body.covered >= 0.6 * L, JSON.stringify(body)); // (Surasura's rule holds)
+});
+
+test('▶ pressed again while its finish waits for Surasura: the finish is kept and still sent', async () => {
+  const e = env();
+  await F.studied(e, 'youtube', V, '');
+  await F.progress(e, 'youtube', V, 1, e.now(), { reach: 1310, covered: 1310, length: L });
+  e.answer = { status: 'offline' };
+  await F.send(e);
+  await F.studied(e, 'youtube', V, '');
+  assert.strictEqual(await F.stateOf(e, V), 'waiting');
+  e.answer = { status: 'ok', done: true };
+  e.tick(2 * 60000);
+  assert.deepStrictEqual((await F.send(e)).sent, [V]);
+  assert.strictEqual(e.posts[e.posts.length - 1][2].studied, true);
+});
+
+test('▶ pressed again while its finish is on its way: the answer lands on that finish, never on a newer record', async () => {
+  const e = env();
+  await F.studied(e, 'youtube', V, '');
+  await F.progress(e, 'youtube', V, 1, e.now(), { reach: 1310, covered: 1310, length: L });
+  e.post = async (_t, site, v, body) => { // the record replaced while the post is out (another finish, then a new start)
+    e.posts.push([site, v, body]);
+    const all = await e.get('ytFinish');
+    all[V] = Object.assign({}, all[V], { finished: all[V].finished + 1, taken: null });
+    await e.set('ytFinish', all);
+    return { status: 'ok', done: true };
+  };
+  await F.send(e);
+  assert.strictEqual(e.store.ytFinish[V].taken, null); // (the newer finish is still to send)
+});
+
+test('a finish waiting for Surasura is never pushed out by the records of many followed videos', async () => {
+  const ids = Array.from({ length: F.KEPT + 5 }, (_, i) => 'v' + String(i).padStart(10, '0'));
+  const e = env({ followed: ids });
+  await F.studied(e, 'youtube', V, '');
+  await F.progress(e, 'youtube', V, 1, e.now(), { reach: 1310, covered: 1310, length: L });
+  e.answer = { status: 'offline' };
+  await F.send(e);
+  for (const id of ids) { e.tick(1000); await F.progress(e, 'youtube', id, 3, e.now(), { reach: 10, covered: 10, length: L }); }
+  assert.ok(e.store.ytFinish[V] && e.store.ytFinish[V].finished, 'the waiting finish is kept');
+  assert.ok(Object.keys(e.store.ytFinish).length <= F.KEPT);
+});
+
+test('a video studied in a Chinese library is sent with its language; none or another: Japanese', async () => {
+  for (const [lang, sent] of [['zh', 'zh'], ['ja', 'ja'], [undefined, 'ja'], ['fr', 'ja']]) {
+    const e = env();
+    await F.studied(e, 'youtube', V, '夜市的小吃', lang);
+    await F.progress(e, 'youtube', V, 1, e.now(), { reach: 1310, covered: 1310, length: L });
+    await F.send(e);
+    assert.strictEqual(e.posts[0][2].language, sent, String(lang));
+  }
+});

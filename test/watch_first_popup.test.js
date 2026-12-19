@@ -73,12 +73,12 @@ test('a redraw replaces the line, never adds a second 🏁 line', async () => {
   assert.strictEqual(all(p.els.stats).filter((e) => e.className === 'line finish').length, 1);
 });
 
-test('▶ pressed on YouTube records the study with the video\'s title (its " - YouTube" left off)', async () => {
+test('▶ pressed on YouTube records the study with the video\'s title (its " - YouTube" left off) and its line\'s language', async () => {
   const p = popup(YT, { yt: { heard: { lang: 'ja', asr: false, cues: CUES } }, hello: HELLO, study: () => [200, { ok: true, opened: true }] });
   await later();
   await p.studyYt().onclick();
-  assert.deepStrictEqual(p.bg.filter((m) => m.type === 'ytStudied').map((m) => [m.site, m.video, m.title]),
-    [['youtube', VID, '駅前の喫茶店']]);
+  assert.deepStrictEqual(p.bg.filter((m) => m.type === 'ytStudied').map((m) => [m.site, m.video, m.title, m.language]),
+    [['youtube', VID, '駅前の喫茶店', 'ja']]);  // (the score line's language: the record's, sent with its finish)
 });
 
 test('▶ not opened (Surasura said no): no study recorded', async () => {
