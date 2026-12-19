@@ -49,6 +49,7 @@ async function netflixPopup({ stats = null, meta = META, info = {}, hello = { ap
   vm.createContext(ctx);
   loadHint(ctx);
   for (const f of ['src/youtube.js', 'src/stats.js', 'src/delivery.js', 'src/yt_captions.js']) vm.runInContext(read(f), ctx, { filename: f });
+  vm.runInContext(read('popup/words.js'), ctx, { filename: 'words.js' });
   vm.runInContext(read('popup/score.js'), ctx, { filename: 'score.js' });
   vm.runInContext(read('popup/popup.js'), ctx, { filename: 'popup.js' });
   await settle();
