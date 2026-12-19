@@ -119,3 +119,11 @@ test('the two copies of yt_captions.js stay byte for byte equal', () => {
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', f));
   assert.ok(read('yt_captions.js').equals(read('yt_captions_ukai.js')));
 });
+
+test('a long title is cut by whole characters: never half an emoji (Surasura could write no file with it)', async () => {
+  const title = '文'.repeat(C.MAX_TEXT - 1) + '🎌 第3回';
+  const e = env({ heard: heardOf('yt_manual_ja.json3', false), pages: [Object.assign({}, PAGE, { title })] });
+  const t = (await C.forSend(e, V, 'ja', {})).captions.title;
+  assert.strictEqual(Array.from(t).length, C.MAX_TEXT);
+  assert.ok(t.endsWith('🎌') && !/[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/.test(t), t);
+});
