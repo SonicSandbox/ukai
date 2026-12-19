@@ -136,6 +136,11 @@ is asked; nothing is generated or read anew for it.
   most used first; `new_more` the rest.
 - `young_words`: the episode's words on cards still being learned in Anki, at most 10, most used first;
   `young_more` the rest.
+- Since Surasura 3.0.29 (UKAI-POPUP; no new contract number: fields an older Ukai ignores): `new_list`
+  `[["極楽", "ゴクラク"], …]` — every new word, at most 200, in `new_words`' order (it starts with them), each with the
+  reading Surasura's plan keys it by (Japanese: katakana; Chinese: `""`, none kept); `new_list_more` the rest
+  (`len(new_list) + new_list_more == new`, except as `new_words`: empty, 0, for an episode in New arrivals, v5). Ukai lists them behind the line's *48 new ›*; from an older Surasura
+  (no `new_list`) it lists `new_words` without readings.
 - `cards`: the cards made from it (the row's ✓ count).
 - In v5 (no new contract number: fields a v4 Ukai ignores): `removed: true` with `in_library` false — the episode is in
   Surasura's Removed (any site), its figures still given. `arrival: true` — the episode waits in New arrivals: `pct`
@@ -381,7 +386,8 @@ when the learner pressed for it (past the day's 20: the line offers the press).
 - `pct` / `band` / `score` / `fresh` / `why` as v4's line. `new`: *N new if watched next* (New arrivals' figure);
   `null` with no Generate yet (`why` `"not counted: Generate first"`, `study` false). `new_words`: at most 10, the
   most used first; `new_more` the rest (`len(new_words) + new_more == new`). `lines`: the lines read.
-  `study`: ▶ can open for it.
+  `study`: ▶ can open for it. `new_list` / `new_list_more` (Surasura 3.0.29): as v4's line, every word with its
+  reading.
 → `200 {"ok": true, "pending": "counting" | "transcript"}` — no figure yet: Surasura's counter is starting, or the
   caption text is being fetched. Ask `GET` below.
 → `200 {"ok": true, "none": "no-captions" | "no-words"}` — the fetch found no caption text; or every line was music
@@ -410,9 +416,14 @@ for a video in the library, its own file). Nothing is added to the library.
 
 ## What Ukai shows (words PROVISIONAL)
 The line sits where *Not in Surasura* sits today (Netflix / Disney+: above the track picker).
-- `⏳ scoring…` while it is asked; `📊 ~23 new · 91% known` (the % in its band's colour); its ? "If you watch it next:
-  about 23 words you don't know yet. 91% of its words you know already.", the words, then "From 412 lines of its
-  Japanese captions. Nothing is added until you Send it." (`so far` when `partial`, `automatic captions` when `asr`).
+- `⏳ scoring…` while it is asked; `📊 ~23 new › · 91% known` (the % in its band's colour); its ? "If you watch it
+  next: about 23 words you don't know yet. 91% of its words you know already.", then "From 412 lines of its Japanese
+  captions. Nothing is added until you Send it." (`so far` when `partial`, `automatic captions` when `asr`).
+- **The words (UKAI-POPUP, words PROVISIONAL):** a press on *~23 new ›* (and on v4's line's *48 new ›*) grows the
+  popup in place with the list — each word, its reading beside it in hiragana (none for a word read as written),
+  the line's order, `+N more` past the 200; the 🌱 young words under their own heading. A second press or Esc folds it;
+  open or folded is kept (`chrome.storage.local` `wordsOpen`). It scrolls inside its own box past 300 px. The ? keeps
+  its line; a bubble that would end below the popup grows the popup while it shows.
 - No Generate yet: `📊 91% known · — new`. A YouTube video with no captions from the page or the player and no risk
   tick: `📊 Turn on Japanese captions to see how hard it is`, the tick in place above *Send* (v8). Past the day's 20:
   a `📊 How hard is it?` press. Otherwise a dash and the reason (`— No Japanese captions`, the hold's words, `— Your

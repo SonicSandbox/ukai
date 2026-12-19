@@ -30,11 +30,13 @@ test('a tab\'s address gives the video it plays on the three sites, and nothing 
   }
 });
 
-test('the line: the % in its band, N new and the cards; the ? lists the new words then the young ones', () => {
+test('the line: the % in its band, N new and the cards; its words behind *48 new ›*, the new ones then the young ones', () => {
   const p = S.parts(IN);
-  assert.deepStrictEqual([p.pct, p.band, p.known, p.rest], ['72%', 'warn', 'known', '48 new · 🃏 12 cards']);
-  // each part its heading, its words on the line below, a blank line between the two (Sonic: "too condensed")
-  assert.strictEqual(p.hint, '🆕 New\n喫茶店 · 注文 · 珈琲 · 常連 · 看板 · 開店 · 店長 · 会計 · 伝票 · 砂糖 · +38 more\n\n🌱 Young\n約束 · 先輩');
+  assert.deepStrictEqual([p.pct, p.band, p.known, p.rest, p.newBit], ['72%', 'warn', 'known', '48 new · 🃏 12 cards', '48 new']);
+  // UKAI-POPUP: the words left the ? (a bubble the popup cut off) for the list the press grows; the ? one line
+  assert.strictEqual(p.hint, 'Surasura\'s figures for it, as its row shows them.');
+  assert.deepStrictEqual(p.lists.map((l) => [l.head, l.words.map((w) => w[0]).join(' · '), l.more]), [
+    ['🆕 New', '喫茶店 · 注文 · 珈琲 · 常連 · 看板 · 開店 · 店長 · 会計 · 伝票 · 砂糖', 38], ['🌱 Young', '約束 · 先輩', 0]]);
   // one card, none, a figure not current, no young word, Known sentences as the score shown, a band Ukai doesn't know
   assert.strictEqual(S.parts(Object.assign({}, IN, { cards: 1 })).rest, '48 new · 🃏 1 card');
   assert.strictEqual(S.parts(Object.assign({}, IN, { cards: 0 })).rest, '48 new');
@@ -44,9 +46,11 @@ test('the line: the % in its band, N new and the cards; the ? lists the new word
   assert.deepStrictEqual([stale.pct, stale.band, stale.bare, stale.cards], ['—', 'plain', true, '🃏 12 cards']);
   assert.deepStrictEqual(S.badge(Object.assign({}, IN, { fresh: false })), { text: '' });
   assert.strictEqual(S.parts(IN).bare, false);
-  assert.ok(stale.hint.startsWith('🆕 New\nGenerate in Surasura'));
+  assert.ok(stale.hint.startsWith('Generate in Surasura'));
+  assert.ok(stale.hint.includes('🌱 Young\n約束 · 先輩'), 'nothing to press: the young words stay in the ?');
+  assert.deepStrictEqual(stale.lists, []);
   const none = S.parts(Object.assign({}, IN, { pct: null, band: 'plain', new: 0, new_words: [], new_more: 0, young_words: [] }));
-  assert.deepStrictEqual([none.pct, none.hint], ['—', '🆕 New\nnone']);
+  assert.deepStrictEqual([none.pct, none.hint, none.lists], ['—', 'Surasura\'s figures for it, as its row shows them.', []]);
   assert.strictEqual(S.parts(Object.assign({}, IN, { score: 'sentences' })).known, 'sentences known');
   assert.strictEqual(S.parts(Object.assign({}, IN, { band: 'purple' })).band, 'plain');
 });
@@ -54,7 +58,7 @@ test('the line: the % in its band, N new and the cards; the ? lists the new word
 test('an episode out of the learning order says why it has no new count, never "Generate"', () => {
   const p = S.parts(Object.assign({}, IN, { new: null, new_words: [], new_more: 0, fresh: true, why: 'not in the learning order' }));
   assert.strictEqual(p.rest, '— new · 🃏 12 cards');
-  assert.ok(!p.hint.includes('Generate') && p.hint.startsWith('🆕 New\nCounted for episodes in your learning order'), p.hint);
+  assert.ok(!p.hint.includes('Generate') && p.hint.startsWith('New words are counted for episodes in your learning order'), p.hint);
 });
 
 test('a video on its way in says what Surasura is doing, never 0 % and never "Not in Surasura"', () => {
@@ -64,7 +68,7 @@ test('a video on its way in says what Surasura is doing, never 0 % and never "No
   const coming = S.parts(Object.assign({}, base, { pending: 'transcript', why: null }));
   assert.deepStrictEqual([coming.pct, coming.bare, coming.rest], ['—', true, '⏳ getting its transcript']);
   assert.strictEqual(coming.pending, '⏳ getting its transcript');
-  assert.ok(coming.hint.startsWith('🆕 New\nSurasura is downloading its transcript'), coming.hint);
+  assert.ok(coming.hint.startsWith('Surasura is downloading its transcript'), coming.hint);
   const counting = S.parts(Object.assign({}, base, { pending: 'counting', why: 'not in the learning order' }));
   assert.deepStrictEqual([counting.bare, counting.pending], [true, '⏳ counting']);
   assert.ok(counting.hint.includes('New arrivals') && !counting.hint.includes('learning order'), counting.hint);
@@ -85,9 +89,10 @@ test('an episode in New arrivals shows its estimate: the % and badge, N new, its
   const a = Object.assign({}, IN, { new_words: [], new_more: 0, cards: 0, arrival: true, why: 'not in the learning order' });
   const p = S.parts(a);
   assert.deepStrictEqual([p.pct, p.band, p.bare, p.rest, p.pending], ['72%', 'warn', false, '48 new', '']);
-  assert.ok(p.hint.startsWith('🆕 New\n48 if you start it next. Its words show once it\'s in your learning order.') && p.hint.includes('🌱 Young\n約束'), p.hint);
+  assert.ok(p.hint.startsWith('48 if you start it next. Its words show once it\'s in your learning order.') && p.hint.includes('🌱 Young\n約束'), p.hint);
+  assert.deepStrictEqual(p.lists, [], 'no new word listed yet: no press (the young words never alone behind "48 new ›")');
   assert.deepStrictEqual(S.badge(a), { text: '72%', color: '#e7bf72', ink: '#04060a' });
-  assert.strictEqual(S.parts(Object.assign({}, a, { new: 0 })).hint.split('\n\n')[0], '🆕 New\nnone');
+  assert.strictEqual(S.parts(Object.assign({}, a, { new: 0 })).hint.split('\n\n')[0], 'Surasura\'s figures for it, as its row shows them.');
 });
 
 test('the icon\'s mark: the % in Surasura\'s band colour, nothing without a figure', () => {
