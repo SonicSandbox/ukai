@@ -1,5 +1,6 @@
 // A small DOM for the popup's tests (no browser): enough for ui/hint.js and the popup's boxes. `words(el)` is an
-// element's own words without its ? mark; `hintOf(el)` the line behind its ?.
+// element's own words without its ? mark; `hintOf(el)` the line behind its ?. `document.fire(type, ev)` runs the
+// listeners added for `type` (a keydown's `preventDefault` noted on the event).
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -21,13 +22,24 @@ function makeDom() {
     e.prepend = (...c) => { e.children.unshift(...c.map(wrap)); };
     e.after = (x) => { e.afterIt = x; };
     e.setAttribute = (k, v) => { e.attrs[k] = String(v); };
+    e.getAttribute = (k) => (k in e.attrs ? e.attrs[k] : null);
+    e.focus = () => { document.activeElement = e; };
+    e.contains = (x) => x === e || e.children.some((c) => c.contains && c.contains(x));
     e.classList = { contains: (c) => e.className.split(' ').includes(c) };
     return e;
   };
   const els = {};
   const document = {
     getElementById: (id) => (els[id] = els[id] || mk('div')),
-    createElement: mk, createTextNode: text, addEventListener: () => {}, body: mk('body'), documentElement: mk('html'),
+    createElement: mk, createTextNode: text, body: mk('body'), documentElement: mk('html'), activeElement: null,
+    listeners: {},
+    addEventListener: (type, fn) => { (document.listeners[type] = document.listeners[type] || []).push(fn); },
+    fire: (type, ev) => {
+      const e = Object.assign({ defaultPrevented: false, target: document.activeElement }, ev);
+      e.preventDefault = () => { e.defaultPrevented = true; };
+      for (const fn of document.listeners[type] || []) fn(e);
+      return e;
+    },
   };
   return { document, els, mk };
 }
