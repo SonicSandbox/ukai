@@ -27,22 +27,24 @@ test('studied, not finished: "▶ Studied · 🏁 finish it" under ▶, what the
   assert.deepStrictEqual(p.bg.filter((m) => m.type === 'ytFinishState').map((m) => m.video), [VID]);
 });
 
-test('finished and taken: "🏁 Finished · ✓ Done · cards first in Anki", its Undo in Surasura', async () => {
+test('finished and taken: "✓ Done · cards first" (never 🏁 Finished: a studied video lands in ✓ Done), its Undo in Surasura', async () => {
   const p = popup(YT, { stats: IN, hello: HELLO, finish: 'done' });
   await later();
-  assert.strictEqual(words(finishLine(p)), '🏁 Finished · ✓ Done · cards first in Anki');
+  assert.strictEqual(words(finishLine(p)), '✓ Done · cards first');
+  assert.doesNotMatch(words(finishLine(p)), /🏁|Finished/);
+  assert.match(hintOf(finishLine(p)), /first in Anki/);
   assert.match(hintOf(finishLine(p)), /Undo in Surasura/);
 });
 
 test('finished while Surasura can\'t take it: "waiting for Surasura", kept a week — said even with hello unanswered', async () => {
   const p = popup(YT, { stats: IN, hello: HELLO, finish: 'waiting' });
   await later();
-  assert.strictEqual(words(finishLine(p)), '🏁 Finished · waiting for Surasura');
+  assert.strictEqual(words(finishLine(p)), '⏳ ✓ Done · waiting for Surasura');
   assert.match(hintOf(finishLine(p)), /week/);
   // the stats line came from the background's keep while hello finds no Surasura: the recorded finish is still said
   const q = popup(YT, { stats: IN, hello: null, finish: 'waiting' });
   await later();
-  assert.strictEqual(words(finishLine(q)), '🏁 Finished · waiting for Surasura');
+  assert.strictEqual(words(finishLine(q)), '⏳ ✓ Done · waiting for Surasura');
 });
 
 test('no 🏁 line: his setting off, Surasura took it as off, an older Surasura, a video never studied', async () => {
