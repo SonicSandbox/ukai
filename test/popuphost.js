@@ -26,10 +26,10 @@ const later = async (ms = 60) => { await new Promise((r) => setTimeout(r, ms)); 
 function popup(url, {
   stats = NOT_IN, hello = { app: 'surasura', contract: 10, languages: ['ja', 'zh'] }, risk = RISK_OK,
   score = () => [200, FIG], study = () => [200, { ok: true, opened: true }], yt = {}, nf = {}, store = {}, title = '駅前の喫茶店 - YouTube',
-  again = false, words = null, send = () => [200, { ok: true, queued: 1 }],
+  again = false, words = null, send = () => [200, { ok: true, queued: 1 }], finish = null,
 } = {}) {
   const { document, els } = makeDom();
-  const door = [], tabMsgs = [], logs = [];
+  const door = [], tabMsgs = [], logs = [], bg = [];
   let tickedNow = risk && risk.ticked;
   const local = Object.assign({ token: 'T' }, store);
   const session = {};
@@ -68,6 +68,8 @@ function popup(url, {
         id: 'x', openOptionsPage: () => {},
         sendMessage: async (m) => {
           if (m.type === 'runLog') { logs.push(m); return { ok: true }; }
+          if (m.type === 'ytStudied') { bg.push(m); return { ok: true }; }
+          if (m.type === 'ytFinishState') { bg.push(m); return { state: typeof finish === 'function' ? finish(m) : finish }; }
           if (m.type === 'stats') return typeof stats === 'string' ? { status: stats } : { status: 'ok', stats: typeof stats === 'function' ? stats() : stats };
           return { ok: true };
         },
@@ -107,7 +109,7 @@ function popup(url, {
   const ytButtons = () => els.yt.children.filter((b) => b.tagName === 'button' && !b.hidden).map((b) => b.textContent);
   const studyYt = () => els.yt.children.find((b) => b.className === 'study');
   const studyNf = () => els.sendParts.children.find((b) => b.className === 'study');
-  return { els, document, door, tabMsgs, logs, local, statsLine, scorePosts, ytButtons, studyYt, studyNf };
+  return { els, document, door, tabMsgs, logs, bg, local, statsLine, scorePosts, ytButtons, studyYt, studyNf };
 }
 
 module.exports = { popup, FIG, YT, VID, NF, NOT_IN, RISK_OK, CUES, settle, later };
