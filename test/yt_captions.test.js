@@ -144,7 +144,9 @@ function youtubePage({ had = null, api = true, live = false, tracks = [{ languag
     addEventListener(t, l) { if (t === 'message') listeners.push(l); },
     removeEventListener(t, l) { const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1); },
   };
-  const pr = { videoDetails: { videoId: V, isLive: live }, captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } };
+  const pr = { videoDetails: { videoId: V, isLive: live, title: '文化祭の準備　第3回', author: 'ゆる日本語ラジオ', lengthSeconds: '146' },
+    microformat: { playerMicroformatRenderer: { publishDate: '2026-12-01T05:00:00-08:00' } },
+    captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } };
   const player = {
     getPlayerResponse: () => pr,
     getOption: (m, k) => { calls.push(['getOption', m, k]); return had || {}; },
@@ -233,7 +235,8 @@ test('rung 2 is not tried: a player without setOption, a live stream, no track i
 test('the page\'s facts for the ladder: live or not, the audio rule, the caption tracks by language', async () => {
   const p = youtubePage();
   const r = await p.op('page');
-  assert.deepStrictEqual(r.result, { video: V, live: false, audio: 'ja', tracks: [{ lang: 'ja', asr: true }, { lang: 'en', asr: false }] });
+  assert.deepStrictEqual(r.result, { video: V, live: false, audio: 'ja', tracks: [{ lang: 'ja', asr: true }, { lang: 'en', asr: false }],
+    title: '文化祭の準備　第3回', channel: 'ゆる日本語ラジオ', published: '2026-12-01', seconds: 146 }); // (UKAI-CAPTIONS: the header's facts)
   const live = await youtubePage({ live: true }).op('page');
   assert.strictEqual(live.result.audio, null, 'a stream live now: no audio rule, no transcript yet');
 });
