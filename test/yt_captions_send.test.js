@@ -127,3 +127,8 @@ test('a long title is cut by whole characters: never half an emoji (Surasura cou
   assert.strictEqual(Array.from(t).length, C.MAX_TEXT);
   assert.ok(t.endsWith('🎌') && !/[\ud800-\udbff](?![\udc00-\udfff])|(?:^|[^\ud800-\udbff])[\udc00-\udfff]/.test(t), t);
 });
+
+test('a length past a day (a broken page figure) goes as null, never a length Surasura refuses', async () => {
+  const e = env({ heard: heardOf('yt_manual_ja.json3', false), pages: [Object.assign({}, PAGE, { seconds: 86401 })] });
+  assert.strictEqual((await C.forSend(e, V, 'ja', {})).captions.seconds, null);
+});
