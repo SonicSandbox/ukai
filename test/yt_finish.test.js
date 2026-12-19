@@ -212,3 +212,11 @@ test('a video studied in a Chinese library is sent with its language; none or an
     assert.strictEqual(e.posts[0][2].language, sent, String(lang));
   }
 });
+
+test('a followed video he never studied: no 🏁 line in the popup, finished or not (Surasura sends it to Finished)', async () => {
+  const e = env({ followed: [V] });
+  await F.progress(e, 'youtube', V, 1, e.now(), { reach: 1310, covered: 1310, length: L });
+  assert.strictEqual(await F.stateOf(e, V), null);
+  await F.send(e);
+  assert.strictEqual(await F.stateOf(e, V), null);
+});
