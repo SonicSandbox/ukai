@@ -1,13 +1,13 @@
 // The words behind a line's *N new ›* (UKAI-POPUP). The popup is as big as its page, and a hover bubble is drawn inside
 // it: the ? that listed the words was cut off. So a press on *N new ›* grows the popup in place with the list — real
 // content, the browser makes the popup taller — each word with its reading beside it, in the line's order (the
-// episode's most used first); a second press or Esc folds it. Open or folded is kept for the next popup
-// (chrome.storage.local `wordsOpen`, this browser only). A long list scrolls inside its own box (the popup is 600 px
-// high at most). One line holds a list at a time (#stats: the episode line or the score). Words PROVISIONAL.
+// episode's most used first); a second press or Esc folds it. It starts folded every time the popup opens (Sonic
+// 12-18: "I want the words hidden by default and clean"; the old kept `wordsOpen` is never read). A long list scrolls
+// inside its own box (the popup is 600 px high at most). One line holds a list at a time (#stats: the episode line or
+// the score). Words PROVISIONAL.
 (function (root) {
   const doc = root.document;
-  const KEY = 'wordsOpen';
-  let open = false, shown = null, made = 0, pressed = false;
+  let open = false, shown = null, made = 0;
 
   // a reading worth showing: in hiragana (the plan keys Japanese in katakana); none when it reads as written (a kana
   // word) or the plan keeps none (Chinese)
@@ -20,19 +20,10 @@
     shown.list.hidden = !open;
   }
   function set(v) {
-    pressed = true;
     open = v;
     apply();
-    try { chrome.storage.local.set({ [KEY]: v }).catch(() => {}); } catch (e) { /* reloaded */ }
   }
-  // the kept state, read once as the popup opens (a line drawn before it came is set when it comes; a press before it
-  // came wins)
-  const ready = (async () => {
-    let kept = false;
-    try { kept = (await chrome.storage.local.get(KEY))[KEY] === true; } catch (e) { /* none kept: folded */ }
-    if (!pressed) open = kept;
-    apply();
-  })();
+  const ready = Promise.resolve(); // (folded at every open: nothing to read first)
 
   const el = (tag, cls, text) => Object.assign(doc.createElement(tag), cls ? { className: cls } : {}, text != null ? { textContent: text } : {});
 

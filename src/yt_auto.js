@@ -51,15 +51,18 @@
     };
   }
 
-  // Y1: 'ja' when YouTube's speech recognition heard Japanese (its auto-caption track) or the default audio track is
-  // Japanese; Japanese subtitles alone never count. 'other' when YouTube names another language; null with no signal
-  // at all, or a stream live now (no transcript yet).
+  // Y1: 'ja' when the default audio track is Japanese — the track list decides first (UKAI-PHONE-PROBE: an English
+  // video with a Japanese auto-dub carries `a.ja` auto-captions of the dub); only a video with no audio-track list is
+  // judged by YouTube's speech recognition (its auto-caption track). Japanese subtitles alone never count. 'other'
+  // when YouTube names another language; null with no signal at all, or a stream live now (no transcript yet).
   function audioOf(s) {
     if (!s || s.live) return null;
+    if (s.audio.length) {
+      const def = s.audio.find((a) => a.def);
+      return def && AUDIO_JA.test(def.id) ? 'ja' : 'other';
+    }
     if (s.asr.some((l) => AUDIO_JA.test(l))) return 'ja';
-    const def = s.audio.find((a) => a.def);
-    if (def && AUDIO_JA.test(def.id)) return 'ja';
-    return s.asr.length || s.audio.length ? 'other' : null;
+    return s.asr.length ? 'other' : null;
   }
 
   const okVideo = (v) => typeof v === 'string' && ID.test(v);

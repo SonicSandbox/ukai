@@ -53,7 +53,7 @@ test('a press grows the popup with every word, its reading in hiragana beside it
   assert.deepStrictEqual(rows(box)[7], ['カフェラテ', ''], 'a katakana word read as written: no reading');
   assert.strictEqual(rows(box).length, 17);
   assert.strictEqual(more(box), null);
-  assert.strictEqual(p.local.wordsOpen, true, 'kept: open');
+  assert.strictEqual(p.local.wordsOpen, undefined, 'nothing kept: it starts folded at every open');
   assert.strictEqual(box.tabIndex, 0, 'its box scrolls by keyboard too');
   assert.strictEqual(box.lang, 'ja');
 });
@@ -68,40 +68,17 @@ test('Esc folds it (and keeps the popup open: the key is taken), focus back on t
   assert.strictEqual(listOf(p).hidden, true);
   assert.strictEqual(ev.defaultPrevented, true);
   assert.strictEqual(p.document.activeElement, pressOf(p));
-  assert.strictEqual(p.local.wordsOpen, false, 'kept: folded');
   assert.strictEqual(p.document.fire('keydown', { key: 'Escape' }).defaultPrevented, false, 'folded: Esc closes the popup as before');
   pressOf(p).onclick();
   pressOf(p).onclick();
   assert.strictEqual(listOf(p).hidden, true, 'a second press folds it');
 });
 
-test('remembered: open last time, the next popup opens with the words shown', async () => {
+test('folded at every open (Sonic 12-18: "hidden by default and clean"): a kept open state from before is never read', async () => {
   const p = popup(YT, { stats: IN, store: { wordsOpen: true } });
   await later();
-  assert.strictEqual(listOf(p).hidden, false);
-  assert.strictEqual(pressOf(p).getAttribute('aria-expanded'), 'true');
-  const q = popup(YT, { stats: IN, store: { wordsOpen: false } });
-  await later();
-  assert.strictEqual(listOf(q).hidden, true);
-});
-
-test('a press before the kept state is read wins (the read never undoes it)', () => {
-  const { document } = makeDom();
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  const local = { wordsOpen: false };
-  const ctx = { document, self: null, chrome: { storage: { local: {
-    get: async (k) => { const was = local[k]; await gate; return { [k]: was }; }, set: async (v) => { Object.assign(local, v); } } } } };
-  ctx.self = ctx;
-  vm.createContext(ctx);
-  vm.runInContext(read('popup/words.js'), ctx, { filename: 'words.js' });
-  const f = ctx.UkaiWords.make(S.parts(IN).lists, '17 new', 'ja');
-  f.button.onclick();
-  release();
-  return ctx.UkaiWords.ready.then(() => {
-    assert.strictEqual(f.list.hidden, false, 'still open');
-    assert.strictEqual(local.wordsOpen, true);
-  });
+  assert.strictEqual(listOf(p).hidden, true);
+  assert.strictEqual(pressOf(p).getAttribute('aria-expanded'), 'false');
 });
 
 test('0 new: no press, no list (the line as today)', async () => {
@@ -114,8 +91,9 @@ test('0 new: no press, no list (the line as today)', async () => {
 
 test('200 new and more: the list holds Surasura\'s 200, then "+37 more", and scrolls inside a bounded box', async () => {
   const many = Array.from({ length: 200 }, (_, i) => JA[i % JA.length].map((x) => x + (i >= JA.length ? i : '')));
-  const p = popup(YT, { stats: Object.assign({}, IN, { new: 237, new_more: 227, new_list: many, new_list_more: 37 }), store: { wordsOpen: true } });
+  const p = popup(YT, { stats: Object.assign({}, IN, { new: 237, new_more: 227, new_list: many, new_list_more: 37 }) });
   await later();
+  pressOf(p).onclick();
   assert.strictEqual(p.statsLine(), '✓ 92% known · 237 new ›');
   assert.strictEqual(rows(listOf(p)).length, 200);
   assert.strictEqual(more(listOf(p)), '+37 more');
@@ -126,8 +104,9 @@ test('200 new and more: the list holds Surasura\'s 200, then "+37 more", and scr
 });
 
 test('Chinese words: listed as they are (the plan keys no reading for them)', async () => {
-  const p = popup(YT, { stats: Object.assign({}, IN, { language: 'zh', new: 6, new_words: ZH, new_more: 0, new_list: ZH.map((w) => [w, '']) }), store: { wordsOpen: true } });
+  const p = popup(YT, { stats: Object.assign({}, IN, { language: 'zh', new: 6, new_words: ZH, new_more: 0, new_list: ZH.map((w) => [w, '']) }) });
   await later();
+  pressOf(p).onclick();
   assert.deepStrictEqual(rows(listOf(p)), ZH.map((w) => [w, '']));
   assert.strictEqual(listOf(p).lang, 'zh', 'the browser draws them in Chinese glyphs, not Japanese ones');
 });
@@ -136,16 +115,18 @@ test('an older Surasura (no new_list): its ten words, no readings, then "+7 more
   const old = Object.assign({}, IN);
   delete old.new_list;
   delete old.new_list_more;
-  const p = popup(YT, { stats: old, store: { wordsOpen: true } });
+  const p = popup(YT, { stats: old });
   await later();
+  pressOf(p).onclick();
   assert.deepStrictEqual(rows(listOf(p)).map((r) => r[0]), JA.slice(0, 10).map((x) => x[0]));
   assert.ok(rows(listOf(p)).every((r) => r[1] === ''));
   assert.strictEqual(more(listOf(p)), '+7 more');
 });
 
 test('young words too: the list says which is which', async () => {
-  const p = popup(YT, { stats: Object.assign({}, IN, { young_words: ['友達', '上手'], young_more: 0 }), store: { wordsOpen: true } });
+  const p = popup(YT, { stats: Object.assign({}, IN, { young_words: ['友達', '上手'], young_more: 0 }) });
   await later();
+  pressOf(p).onclick();
   const heads = all(listOf(p)).filter((e) => e.className === 'head').map((e) => e.textContent);
   assert.deepStrictEqual(heads, ['🆕 New', '🌱 Young']);
   assert.deepStrictEqual(rows(listOf(p)).slice(-2), [['友達', ''], ['上手', '']]);

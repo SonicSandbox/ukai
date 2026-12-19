@@ -47,6 +47,10 @@ test('Y1: Japanese subtitles alone never count; an English video with a Japanese
   assert.strictEqual(Y.audioOf(Y.summary(subsOnly, 'dQw4w9WgXcQ')), 'other');
   const dub = response({ id: 'aqz-KE-bpKQ', title: 'Big Buck Bunny', asr: ['en'], audio: { 'en.4': true, 'ja.10': false } });
   assert.strictEqual(Y.audioOf(Y.summary(dub, 'aqz-KE-bpKQ')), 'other');
+  // (UKAI-PHONE-PROBE) an English video with a Japanese auto-dub: YouTube's speech track heard the dub (`a.ja`), its
+  // default audio is English — the audio list decides first
+  const autoDub = response({ id: 'aqz-KE-bpKQ', title: 'Big Buck Bunny', asr: ['ja'], audio: { 'en.4': true, 'ja.10': false } });
+  assert.strictEqual(Y.audioOf(Y.summary(autoDub, 'aqz-KE-bpKQ')), 'other');
 });
 
 test('Y1: no signal at all, or a stream live now, is never added (no transcript to fetch yet)', () => {
