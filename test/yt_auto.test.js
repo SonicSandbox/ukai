@@ -862,3 +862,53 @@ test('the risk OK given in Ukai forgets the day-long skip: the refused videos ar
   assert.deepStrictEqual(await bg.send({ type: 'riskTicked' }), { ok: true });
   assert.deepStrictEqual(bg.chrome.storage.local.o.ytSkip, {});
 });
+
+// ---- UKAI-CAPTIONS (CONTRACT.md v11): the automatic add carries the page's own captions ----
+const CAP_LINES = [[0.5, 3.2, '文化祭の準備、どこまで進んだ？'], [3.4, 6.1, 'まだ半分くらいかな。'], [6.3, 9.0, '明日までに終わらせよう。']];
+const CAP_PAGE = { video: V, live: false, audio: 'ja', tracks: [{ lang: 'ja', asr: false }], title: '文化祭の準備　第3回',
+  channel: 'ゆる日本語ラジオ', published: '2026-12-01', seconds: 146 };
+
+test('background: a Surasura at contract 11 gets the tab\'s own captions beside the link; an older one the link alone, its tab never asked', async () => {
+  for (const contract of [11, 10]) {
+    const bg = background({ contract });
+    const toTab = [];
+    bg.chrome.tabs.sendMessage = async (id, m) => {
+      toTab.push([id, m.type]);
+      return m.type === 'ytPage' ? { page: CAP_PAGE } : m.type === 'ytHeard' ? { heard: { lang: 'ja', asr: false, cues: CAP_LINES, script: 'ja' } } : {};
+    };
+    assert.deepStrictEqual(await bg.send({ type: 'ytOpened', video: V, audio: 'ja' }, bg.fromTab(7, W)), { ok: true, did: 'added' });
+    const body = bg.asked.find((a) => a.p === '/v1/youtube').body;
+    if (contract === 11) {
+      assert.deepStrictEqual([body.auto, body.urls, body.captions.video, body.captions.language, body.captions.asr, body.captions.cues.length],
+        [true, [W], V, 'ja', false, 3]);
+      assert.ok(toTab.every(([id]) => id === 7), 'only the tab that opened it');
+    } else {
+      assert.deepStrictEqual(body, { schema: 1, urls: [W], auto: true });
+      assert.deepStrictEqual(toTab, []);
+    }
+  }
+});
+
+test('the watch script: a video opened during an ad is told once the ad ends, on the video\'s own events; left during the ad, never', () => {
+  const p = page(W, { noTimers: true });
+  p.run('src/yt_watch.js');
+  p.moviePlayer.className = 'html5-video-player ad-showing';
+  p.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  assert.deepStrictEqual(p.sent.filter((m) => m.type === 'ytOpened'), [], 'the player is on the ad: its captions aren\'t the video\'s');
+  p.media('playing', 5, 0);
+  assert.deepStrictEqual(p.sent.filter((m) => m.type === 'ytOpened'), [], 'still the ad');
+  p.moviePlayer.className = 'html5-video-player';
+  p.media('playing', 20, 0);
+  p.media('timeupdate', 21, 1);
+  assert.deepStrictEqual(p.sent.filter((m) => m.type === 'ytOpened'), [{ type: 'ytOpened', video: V, audio: 'ja' }], 'once, after the ad');
+  // another tab: he leaves the video while its ad still plays
+  const q = page(W, { noTimers: true });
+  q.run('src/yt_watch.js');
+  q.moviePlayer.className = 'html5-video-player ad-showing';
+  q.message({ ukai: 'yt-page', video: V, audio: 'ja' });
+  q.goTo('https://www.youtube.com/watch?v=rilgdFUWzt8');
+  q.message({ ukai: 'yt-page', video: 'rilgdFUWzt8', audio: 'en' });
+  q.moviePlayer.className = 'html5-video-player';
+  q.media('playing', 30, 0);
+  assert.deepStrictEqual(q.sent.filter((m) => m.type === 'ytOpened'), []);
+});

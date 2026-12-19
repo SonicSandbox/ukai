@@ -139,15 +139,18 @@ function youtubePage({ had = null, api = true, live = false, tracks = [{ languag
   const calls = [];
   const listeners = [];
   const styles = [];
+  const state = {}; // `state.now`: what the player shows once the ask is over (a late answer; a tab moved on)
   const win = {
     postMessage(m) { setImmediate(() => listeners.slice().forEach((l) => l({ source: win, data: m }))); },
     addEventListener(t, l) { if (t === 'message') listeners.push(l); },
     removeEventListener(t, l) { const i = listeners.indexOf(l); if (i >= 0) listeners.splice(i, 1); },
   };
-  const pr = { videoDetails: { videoId: V, isLive: live }, captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } };
+  const pr = { videoDetails: { videoId: V, isLive: live, title: '文化祭の準備　第3回', author: 'ゆる日本語ラジオ', lengthSeconds: '146' },
+    microformat: { playerMicroformatRenderer: { publishDate: '2026-12-01T05:00:00-08:00' } },
+    captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } };
   const player = {
     getPlayerResponse: () => pr,
-    getOption: (m, k) => { calls.push(['getOption', m, k]); return had || {}; },
+    getOption: (m, k) => { calls.push(['getOption', m, k]); return 'now' in state ? state.now : had || {}; },
     loadModule: (m) => { calls.push(['loadModule', m]); store['yt-player-caption-persistence'] = 'ON'; store['yt-player-caption-sticky-language'] = 'ja'; }, // (YouTube saves CC on, as the probe saw)
     classList: { contains: (c) => ad && c === 'ad-showing' },
     unloadModule: (m) => calls.push(['unloadModule', m]),
@@ -182,7 +185,7 @@ function youtubePage({ had = null, api = true, live = false, tracks = [{ languag
     win.addEventListener('message', on);
     win.postMessage({ source: 'surasura-cmd', id, op: name, args });
   });
-  return { op, calls, styles, ctx, store };
+  return { op, calls, styles, ctx, store, state };
 }
 
 test('rung 2, captions off: the player loads its Japanese track (automatic here), it is heard, and captions go off again', async () => {
@@ -233,7 +236,8 @@ test('rung 2 is not tried: a player without setOption, a live stream, no track i
 test('the page\'s facts for the ladder: live or not, the audio rule, the caption tracks by language', async () => {
   const p = youtubePage();
   const r = await p.op('page');
-  assert.deepStrictEqual(r.result, { video: V, live: false, audio: 'ja', tracks: [{ lang: 'ja', asr: true }, { lang: 'en', asr: false }] });
+  assert.deepStrictEqual(r.result, { video: V, live: false, audio: 'ja', tracks: [{ lang: 'ja', asr: true }, { lang: 'en', asr: false }],
+    title: '文化祭の準備　第3回', channel: 'ゆる日本語ラジオ', published: '2026-12-01', seconds: 146 }); // (UKAI-CAPTIONS: the header's facts)
   const live = await youtubePage({ live: true }).op('page');
   assert.strictEqual(live.result.audio, null, 'a stream live now: no audio rule, no transcript yet');
 });
@@ -318,4 +322,44 @@ test('the ladder: an ad gives the day\'s ask back and downloads nothing; an ask 
   assert.ok(!(V in (mem.ytScore || {})));
   const t = await C.ladder(env(async () => { throw new Error('the tab went'); }), V, 'ja');
   assert.strictEqual(t.rung, 3);
+});
+
+// UKAI-CAPTIONS: the automatic add asks the player while he watches, so his captions are looked at again once it settled
+const afterSettle = () => new Promise((r) => setTimeout(r, 120)); // (the harness's timers run within 40 ms)
+const since = (p, n) => p.calls.slice(n).filter((c) => c[0] !== 'getOption');
+
+test('settled: a caption answer that came late and turned CC on, when he had it off, is turned off again', async () => {
+  const p = youtubePage();
+  await p.op('captions', { lang: 'ja' });
+  const n = p.calls.length;
+  p.state.now = { languageCode: 'ja', kind: 'asr' }; // the player put the track on after Ukai's put-back
+  await afterSettle();
+  assert.deepStrictEqual(since(p, n)[0], ['unloadModule', 'captions']);
+});
+
+test('settled: his own track is put back when the player shows another, or none; left alone when it shows his', async () => {
+  const had = { languageCode: 'en', languageName: 'English' };
+  for (const now of [{ languageCode: 'ja' }, {}]) {
+    const p = youtubePage({ had, tracks: [{ languageCode: 'ja' }, { languageCode: 'en' }] });
+    await p.op('captions', { lang: 'ja' });
+    const n = p.calls.length;
+    p.state.now = now;
+    await afterSettle();
+    assert.deepStrictEqual(since(p, n)[0], ['setOption', 'captions', 'track', had], JSON.stringify(now));
+  }
+  const p = youtubePage({ had, tracks: [{ languageCode: 'ja' }, { languageCode: 'en' }] });
+  await p.op('captions', { lang: 'ja' });
+  const n = p.calls.length;
+  await afterSettle();
+  assert.deepStrictEqual(since(p, n), [], 'his own track showing: nothing done');
+});
+
+test('settled: a tab that moved on to another video is never touched', async () => {
+  const p = youtubePage();
+  await p.op('captions', { lang: 'ja' });
+  const n = p.calls.length;
+  p.ctx.location.href = 'https://www.youtube.com/watch?v=rilgdFUWzt8';
+  p.state.now = { languageCode: 'ja', kind: 'asr' };
+  await afterSettle();
+  assert.deepStrictEqual(p.calls.slice(n), []);
 });

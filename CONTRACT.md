@@ -442,3 +442,27 @@ the learner's caption state back (once per video a day; never a live stream); (3
 
 Older counterparts: a v10 Ukai with an older Surasura — the `POST` answers 404: v4's line, no score, no ▶. A v10
 Surasura with an older Ukai — the routes go unused; `study` on the line is ignored.
+
+## v11 — the page's own captions with a YouTube link (UKAI-CAPTIONS, 2026-12-18)
+
+`hello`'s `contract` is 11. To a Surasura at 11 or later, *Send this video* and *Add YouTube videos I open* add, beside
+the one watch link (`urls` of exactly one `https://www.youtube.com/watch?v=<11>`), the captions the page already holds:
+
+```
+"captions": {"schema": 1, "video": "<11>", "language": "ja"|"zh", "asr": false, "source": "page"|"player",
+             "title": "...", "channel": "...", "published": "YYYY-MM-DD"|null, "seconds": 123|null,
+             "cues": [[start, end, "text"], ...]}
+```
+
+- From `src/yt_captions.js` `forSend`: what the hook heard (rung 1; his Send never asks again), or — the automatic add
+  only — the player asked once a video a day (rung 2, the score's claim `ytScore`, his caption state put back and
+  looked at again once the player settled); an ad: the add waits for it to end (`src/yt_watch.js`). Never a
+  translation, never another video's, never a track whose text isn't in the language (`guessLanguage`), never a
+  machine track while a manual one went unheard; the page read again at the end. Title, channel, day and length are
+  the player's own (`videoDetails`, `microformat`); a title is cut at 300.
+- Surasura writes it as its downloader's own transcript (no YouTube call: no risk tick, no hold) and answers
+  `{"ok", "queued": 1, "added": 1, "from": "captions", "asr"}` · `{"ok", "queued": 1, "added": 0, "from": "captions",
+  "asr": true, "hear": true}` (heard first) · `{"ok", "queued": 0, "added": 0, "in": true}` (in already). Captions it
+  doesn't use (another language, too few lines, a partial track) → the link's route as before (`{"queued": 1}` or its
+  refusals). A 400 → Ukai sends the link alone, once.
+- No captions → the body of v10, today's route.
