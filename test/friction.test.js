@@ -42,9 +42,9 @@ test('W8 + ANTICIPATE (e): the ✓\'s tip names the tier, and the % when it came
   assert.strictEqual(S.parts(IN).where, 'In Surasura · NOW');
 });
 
-test('held: a video kept through YouTube\'s wait reads "⏳ after YouTube\'s wait", never the hold\'s sentence', () => {
+test('held: a video kept through YouTube\'s wait reads "⏳ on its way", never the hold\'s sentence', () => {
   const p = S.parts({ in_library: true, language: 'ja', pct: null, band: 'plain', new: null, fresh: true, pending: 'held' });
-  assert.strictEqual(p.pending, '⏳ after YouTube\'s wait');
+  assert.strictEqual(p.pending, '⏳ on its way');
   assert.ok(!SENTENCE.test(p.hint) && !SENTENCE.test(p.pending));
 });
 
@@ -124,7 +124,7 @@ test('the hold: one small ⏳ beside Send, its tip the few words; no sentence an
   assert.ok(!holdOf(q) || holdOf(q).hidden);
 });
 
-test('a Send in the wait: "✓ Sent to Surasura" + ⏳ (its tip), then the line comes back as "⏳ after YouTube\'s wait" (W5)', async () => {
+test('a Send in the wait: "✓ Sent to Surasura" + ⏳ (its tip), then the line comes back as "⏳ on its way" (W5)', async () => {
   let sent = false, landed = false;
   const p = popup(YT, {
     risk: Object.assign({}, RISK_OK, { hold: HOLD }),
@@ -140,7 +140,7 @@ test('a Send in the wait: "✓ Sent to Surasura" + ⏳ (its tip), then the line 
   assert.strictEqual(hintOf(line), null, 'no explainer');
   const mark = line.children.find((c) => c.className === 'hold');
   assert.strictEqual(mark.dataset.hint, HOLD.tip);
-  assert.strictEqual(p.statsLine(), '✓ In Surasura · ⏳ after YouTube\'s wait');
+  assert.strictEqual(p.statsLine(), '✓ In Surasura · ⏳ on its way');
   assert.ok(!SENTENCE.test(text(p.document.body)));
   landed = true; // (the wait ended, the video came in: the line's ask-again stops)
   await later(100);

@@ -48,7 +48,7 @@
   const PENDING = {
     transcript: ['⏳ getting its transcript', 'Surasura is downloading its transcript. This line fills in once it\'s counted.'],
     counting: ['⏳ counting', 'In New arrivals: Surasura is counting its words. This line fills in once it\'s done.'],
-    held: ['⏳ after YouTube\'s wait', 'Kept: it comes in by itself once YouTube\'s wait ends.'], // (v12, FRICTION-UKAI)
+    held: ['⏳ on its way', 'Kept: it comes in by itself once YouTube\'s wait ends.'], // (v12, FRICTION-UKAI)
   };
   // Surasura's `tier` (v12) -> its friendly name, as Surasura's window says it ('' for one Ukai doesn't know)
   const TIER = { now: 'NOW', soon: 'Soon', goal: '6+ Months', graduated: '🏁 Finished', arrivals: '🆕 New arrivals' };
