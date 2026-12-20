@@ -16,6 +16,11 @@ starts its back-off afresh when it turns `true`. No new call: Ukai asks `hello` 
 open), on its ⚙ page, and before sending a waiting subtitle.
 Since v5 also `"youtube_add"` the same way (§ *Surasura's say*). Since v6 also `"settings"`: both ways (§ *Both ways*,
 at the end); a v6 Ukai reads that and no longer locks its boxes.
+Since UKAI-STALE (2026-12-19; no new number, an added field) also `"ukai_build": "<version>" | null`: the version of
+the Ukai this Surasura put in the learner's folder (each vendoring stamps a higher one: `0.2.0.<commits>`), null when
+it put none there. Ukai keeps it (`surasuraBuild`); a worker running an older build than its own folder now holds
+reloads itself (`chrome.runtime.reload()`, src/build.js) — only unpacked, never under a run, once a build at most.
+The folder's own manifest decides when it can be read (a Ukai loaded from another folder never reloads for it).
 
 ## Pairing (replaces copying a token)
 `POST /v1/pair` (body `{"version": "<manifest version>"}`, no token) → `{"pair": "<id>", "wait_s": 600}` (before v7
@@ -478,6 +483,13 @@ after"): YouTube's wait is one small ⏳ whose tip says it in a few words.
   true}`: Surasura keeps the link and runs it once, by itself, when the wait ends (the same checks then) — the Send's
   line is `✓ Sent to Surasura` + ⏳. An older Surasura's 409 `kind: "held"` is "later" for the automatic add (asked at
   the next open), never a day-long skip. The score's 409 `kind: "held"` draws the no-captions line (Turn CC on).
+- **Captions win over the wait** (UKAI-STALE, 2026-12-19; no new number). A line that says `pending: "held"` for a
+  YouTube video a tab of his shows: Ukai reads that page's captions (v11's ladder, the player asked once a video a
+  day) and sends them beside its link; Surasura takes them as any captions (no download), drops the kept link and
+  keeps how it was kept (his Send stays his, Ukai's add stays Ukai's, whatever the post's `auto`). The popup's line
+  waits ≤ 5 s for it and shows what came (⏳ → its %). No captions on the page: nothing sent, looked at again after a
+  minute. A link with no captions in the wait for a video in already, or landing now, answers `{"queued": 0, "in":
+  true}` (never kept); a kept link whose video came in meanwhile is dropped at the wait's end, never run.
 - **The line.** `GET /v1/stats` adds `tier` (`now` · `soon` · `goal` · `graduated` · `arrivals`), `since` `{"pct",
   "day"}` (its % when it came in, when that moved) and `pending: "held"` (kept through the wait). Ukai: the ✓'s tip
   `In Surasura · NOW` (+ `↑ 71% → 88% since Nov 3`); a Finished title `88% known · 🏁 Finished` (its own %, New

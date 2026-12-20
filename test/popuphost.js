@@ -97,7 +97,7 @@ function popup(url, {
   document.getElementById('track').value = 'ja-key'; // (a select shows its first option)
   vm.createContext(ctx);
   loadHint(ctx);
-  for (const f of ['src/youtube.js', 'src/stats.js', 'src/delivery.js', 'src/yt_captions.js', 'popup/words.js', 'popup/score.js', 'popup/popup.js']) {
+  for (const f of ['src/youtube.js', 'src/stats.js', 'src/build.js', 'src/delivery.js', 'src/yt_captions.js', 'popup/words.js', 'popup/score.js', 'popup/popup.js']) {
     vm.runInContext(read(f), ctx, { filename: f });
   }
   // the line's words in reading order (its ? left out)

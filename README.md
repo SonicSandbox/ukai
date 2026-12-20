@@ -34,7 +34,8 @@ Text-based subtitles (TTML/IMSC, WebVTT, HLS subtitle segments) only.
 ## Get started
 
 1. **Install it (unpacked).** Open `chrome://extensions` (or `edge://extensions`) and turn on **Developer mode**.
-   **Load unpacked** → pick this folder. It should list no errors.
+   **Load unpacked** → pick this folder. It should list no errors. After an update of that folder (Surasura puts a
+   newer Ukai in it), Ukai reloads itself the next time it talks to Surasura or you open its menu: no browser restart.
 2. **Pair it with Surasura.** With Surasura's window open, press **Connect** in Ukai's menu (or on its settings page ⚙), then **Allow** in
    Surasura. Nothing to copy or type. (The manifest's `"key"` gives every unpacked Ukai the same id, the one
    Surasura knows; it is a public key, not a permission. A Ukai loaded before the key came has another id: remove
@@ -200,6 +201,7 @@ says whether each picture is black and whether the audio was silent. Nothing is 
 - *Send the whole season* has not yet been tried against a live account, nor have Disney+ clips (its player control
   is written from public knowledge).
 - With hardware acceleration on, clips can come out black; those lines are reported as failed, not sent.
+- When Ukai reloads itself after an update, a page already open is read again once it is reloaded (or the next page).
 - Recording in your own tab while you are in another tab or window was measured on Edge with a test video, not yet on
   Chrome + Netflix. The episodes a run opened stay in that tab's back history.
 
@@ -224,7 +226,7 @@ worker* for sending).
 
 **Layout:** `src/hook.js` (page side, listens to responses), `src/parsers.js`, `src/sites/netflix.js` and
 `src/sites/disneyplus.js` (one small adapter each), `src/content.js`, `src/delivery.js` (HTTP + retry queue),
-`src/background.js`, `src/walk.js` (mining state machine), `src/bridge.js` + `src/sites/*_page.js` (page-world player
+`src/background.js`, `src/build.js` (a stale worker reloads itself), `src/walk.js` (mining state machine), `src/bridge.js` + `src/sites/*_page.js` (page-world player
 control), `offscreen/` (recorder), `popup/`, `options/`.
 
 </details>
