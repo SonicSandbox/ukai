@@ -507,3 +507,22 @@ after"): YouTube's wait is one small ⏳ whose tip says it in a few words.
 
 Older counterparts: a v12 Ukai with an older Surasura — no ⏳ (no `hold`), no ✓ (no route), the line as before. A v12
 Surasura with an older Ukai — `held`, `hold`, `tier`, `since` go unused; a Send in the wait still lands by itself.
+
+## v13 — the finish of a watched video (UKAI-WATCH-FIRST, 2026-12-19)
+
+- `GET /v1/hello` → `contract: 13` and `watch_first: true|false` (Surasura's `ukai_watch_first`, on by default).
+- **`POST /v1/study/<site>/<id>/finished`** `{"schema": 1, "reach": 0.93, "covered": 1312.4, "length": 1420, "at": <ms>,
+  "studied": true|false, "language": "ja"}` — Ukai saw him finish it: `reach` (the furthest point the video's own clock
+  reached while it counted, as a share of `length`) ≥ 0.9 and `covered` (its seconds really played: a seek covers
+  nothing, 2× covers as 1×, ads never) ≥ 0.6 × `length` (`src/yt_finish.js` REACH / COVERED; Surasura checks the same
+  rule again). Answers: `{"done": true, "item", "watched", "pinned"}` (studied with ▶: ✓ Done + its cards first, one
+  Undo in Surasura) · `{"done": true, "item", "finished"}` (not studied, a video Ukai follows: to 🏁 Finished) ·
+  `{"off": true}` (the setting off) · `{"none": true, "why"}` (in Removed; not in and no text to add it from) — each
+  taken: never sent again · 503 busy (no library, another one, its landing still coming) → kept, sent again after a
+  growing wait (1 min, doubled, an hour at most), a week at most · 400 → let go.
+- Which videos: one studied with ▶ Study this now (the popup records it on the `opened` answer: `ytFinish`, local
+  storage, a week, 200 at most), or one Ukai follows (Add YouTube videos I open). A rewatch after it was taken sends
+  nothing; a new ▶ press counts again. Two tabs at once: the highest of each; two sittings: `covered` added.
+- `POST /v1/youtube/watched` gains `"studied": true` for a studied video: the short watch keeps it.
+- ▶'s page: `study/cards` with `"place": false` (+ Add to my library) lands it without placing it.
+- A Surasura before 13 is never sent a finish; an older Ukai never sends one.

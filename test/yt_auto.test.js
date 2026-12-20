@@ -399,7 +399,7 @@ test('the page script: the player\'s own data for this video, told once; the las
   assert.deepStrictEqual(p.posted, [], 'not this video\'s data yet');
   pr = YUKKURI;
   p.timers.shift()(); // its next try, half a second later
-  assert.deepStrictEqual(p.posted, [{ data: { ukai: 'yt-page', video: V, audio: 'ja' }, origin: 'https://www.youtube.com' }]);
+  assert.deepStrictEqual(p.posted, [{ data: { ukai: 'yt-page', video: V, audio: 'ja', length: null }, origin: 'https://www.youtube.com' }]);
   p.fire('yt-player-updated');
   assert.strictEqual(p.posted.length, 1, 'told once per video');
   // YouTube moves to the next video in the same page
