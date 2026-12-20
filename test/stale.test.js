@@ -190,7 +190,7 @@ test('the worker\'s start: an older build than its folder reloads itself once, a
 
 test('the worker: the same build never reloads; a store Ukai never; never under a clip run', async () => {
   for (const o of [{ loaded: '0.2.0.431', disk: '0.2.0.431' }, { loaded: '0.2.0', disk: '0.2.0.431', installType: 'normal' },
-    { loaded: '0.2.0', disk: '0.2.0.431', session: { own: { 9: 90 } } }]) {
+    { loaded: '0.2.0', disk: '0.2.0.431', session: { own: { 9: 90 } }, tabs: [{ id: 7, url: YT_URL }, { id: 9, url: 'https://www.netflix.com/watch/81947283' }] }]) {
     const bg = load(o);
     bg.on.alarm({ name: 'flush' });
     await settle();
@@ -214,6 +214,34 @@ test('hello keeps Surasura\'s word of its build (only a version), and a new word
   bg.on.storage({ surasuraBuild: { newValue: '0.2.0.440' } }, 'local');
   await settle();
   assert.strictEqual(bg.reloads(), 1);
+});
+
+test('the worker: Record by itself\'s window closed (its entry left in own) is no run: the reload goes ahead', async () => {
+  // review (UKAI-STALE s2): 'own' is never pruned, so counting its entries held every reload back after one run's window
+  const bg = load({ loaded: '0.2.0', disk: '0.2.0.431', session: { own: { 9: 90 } } });
+  await settle();
+  assert.strictEqual(bg.reloads(), 1);
+});
+
+test('running: a lent tab, a pairing, Ukai\'s own window still open or the recorder running; never a closed window\'s entry', async () => {
+  const fake = ({ session = {}, alive = [], recorder = { ok: true } } = {}) => ({
+    storage: { session: store(session) },
+    tabs: { get: async (id) => { if (!alive.includes(id)) throw new Error('No tab with id: ' + id); return { id }; } },
+    runtime: { sendMessage: async () => { if (recorder instanceof Error) throw recorder; return recorder; } },
+  });
+  for (const [o, want] of [
+    [{}, false],
+    [{ session: { own: { 9: 90 } } }, false],                                  // (its window closed: the entry stays)
+    [{ session: { own: { 9: 90, 12: 91 } }, alive: [12] }, true],
+    [{ session: { lent: { tabId: 3, left: false } } }, true],
+    [{ session: { lent: { tabId: 3, left: true } } }, false],
+    [{ session: { pending: { pair: 'p1' } } }, true],
+    [{ recorder: { state: 'running' } }, true],                              // (a lent tab left, its capture still going)
+    [{ recorder: { state: 'finished' } }, false],
+    [{ recorder: new Error('Could not establish connection. Receiving end does not exist.') }, false],
+  ]) {
+    assert.strictEqual(await B.running(fake(o)), want, JSON.stringify(o));
+  }
 });
 
 test('the popup loads the build check before itself, and the store zip carries it', () => {

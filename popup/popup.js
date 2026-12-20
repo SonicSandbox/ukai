@@ -311,10 +311,7 @@ $('probe').onclick = () => runProbe(tab, $('probeOut'), $('probe'));
   disk: async () => (await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json()).version,
   said: async () => (await chrome.storage.local.get('surasuraBuild')).surasuraBuild || null,
   unpacked: async () => (await chrome.management.getSelf()).installType === 'development',
-  busy: async () => {
-    const s = await chrome.storage.session.get(['own', 'lent', 'pending']);
-    return Object.keys(s.own || {}).length > 0 || !!(s.lent && !s.lent.left) || !!s.pending;
-  },
+  busy: () => self.UkaiBuild.running(chrome),
   get: async (k) => (await chrome.storage.local.get(k))[k],
   set: (k, v) => chrome.storage.local.set({ [k]: v }),
   reload: () => chrome.runtime.reload(),

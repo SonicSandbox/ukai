@@ -828,11 +828,7 @@ const buildEnv = {
   disk: async () => (await (await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })).json()).version,
   said: async () => (await chrome.storage.local.get('surasuraBuild')).surasuraBuild || null,
   unpacked: async () => (await chrome.management.getSelf()).installType === 'development',
-  busy: async () => {
-    if (capturing.size || opening.size) return true;
-    const s = await chrome.storage.session.get(['own', 'lent', 'pending']);
-    return Object.keys(s.own || {}).length > 0 || !!(s.lent && !s.lent.left) || !!s.pending;
-  },
+  busy: async () => takingOver || capturing.size > 0 || opening.size > 0 || B.running(chrome),
   get: async (k) => (await chrome.storage.local.get(k))[k],
   set: (k, v) => chrome.storage.local.set({ [k]: v }),
   reload: () => chrome.runtime.reload(),
