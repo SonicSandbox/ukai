@@ -1,4 +1,4 @@
-// UKAI-WATCH-FIRST (CONTRACT.md v13): the popup's 🏁 line under ▶ for a YouTube video he opened with ▶ Study this now
+// UKAI-WATCH-FIRST (CONTRACT.md v13): the popup's ✓ line under ▶ for a YouTube video he opened with ▶ Study this now
 // (src/yt_finish.js `stateOf`: studied / waiting / done), none when his setting is off, for an older Surasura, a video
 // not studied or a Netflix episode; and ▶'s press records the study with the video's title. Real words: 蜘蛛の糸's
 // (Test Resources/ja).
@@ -13,12 +13,13 @@ const IN = { ok: true, in_library: true, language: 'ja', pct: 88, band: 'ok', sc
 const HELLO = { app: 'surasura', contract: 13, languages: ['ja', 'zh'], watch_first: true };
 const finishLine = (p) => all(p.els.stats).find((e) => e.className === 'line finish') || null;
 
-test('studied, not finished: "▶ Studied · 🏁 finish it" under ▶, what the finish does behind its ?', async () => {
+test('studied, not finished: "▶ Studied · finish it → ✓ Done" under ▶ (never 🏁), what the finish does behind its ?', async () => {
   const p = popup(YT, { stats: IN, hello: HELLO, finish: 'studied' });
   await later();
   const f = finishLine(p);
-  assert.ok(f, 'the 🏁 line is drawn');
-  assert.strictEqual(words(f), '▶ Studied · 🏁 finish it: its cards go first');
+  assert.ok(f, 'the ✓ line is drawn');
+  assert.strictEqual(words(f), '▶ Studied · finish it → ✓ Done, cards first');
+  assert.doesNotMatch(words(f), /🏁|Finished/);
   assert.match(hintOf(f), /to its end|to the end/);
   assert.match(hintOf(f), /✓ Done/);
   // under the episode line (and ▶, when shown): the last thing in the box
@@ -47,7 +48,7 @@ test('finished while Surasura can\'t take it: "waiting for Surasura", kept a wee
   assert.strictEqual(words(finishLine(q)), '⏳ ✓ Done · waiting for Surasura');
 });
 
-test('no 🏁 line: his setting off, Surasura took it as off, an older Surasura, a video never studied', async () => {
+test('no ✓ line: his setting off, Surasura took it as off, an older Surasura, a video never studied', async () => {
   for (const [why, o] of [
     ['setting off', { hello: Object.assign({}, HELLO, { watch_first: false }), finish: 'studied' }],
     ['taken as off', { hello: HELLO, finish: 'off' }],
@@ -61,14 +62,14 @@ test('no 🏁 line: his setting off, Surasura took it as off, an older Surasura,
   }
 });
 
-test('a Netflix episode never asks for a 🏁 line (YouTube only in v13)', async () => {
+test('a Netflix episode never asks for a ✓ line (YouTube only in v13)', async () => {
   const p = popup(NF, { stats: IN, hello: HELLO, finish: 'studied' });
   await later();
   assert.deepStrictEqual(p.bg.filter((m) => m.type === 'ytFinishState'), []);
   assert.strictEqual(finishLine(p), null);
 });
 
-test('a redraw replaces the line, never adds a second 🏁 line', async () => {
+test('a redraw replaces the line, never adds a second ✓ line', async () => {
   let n = 0;
   const p = popup(YT, { stats: () => Object.assign({}, IN, ++n === 1 ? { pending: 'counting' } : {}), hello: HELLO, finish: 'studied' });
   await later(150);
